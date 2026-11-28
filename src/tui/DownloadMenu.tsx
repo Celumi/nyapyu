@@ -56,9 +56,9 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
     setNotice(null);
   }
 
-  function openSelected() {
-    if (!current) return;
-    setNotice(openExternal(current.url) ? `Opening ${current.label}\u2026` : "This link cannot be opened.");
+  function openSelected(target = current) {
+    if (!target) return;
+    setNotice(openExternal(target.url) ? `Opening ${target.label}\u2026` : "This link cannot be opened.");
   }
 
   function copySelected() {
@@ -67,21 +67,29 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
     setNotice(copied ? "Link copied to the clipboard." : "Clipboard is not available in this terminal.");
   }
 
-  async function saveSelected() {
-    if (!current || !current.direct || saving) {
-      setNotice(current ? "This mirror is a page; use Open or Copy." : "Nothing selected.");
+  async function saveSelected(target = current) {
+    if (!target) {
+      setNotice("Nothing selected.");
+      return;
+    }
+    if (!target.direct) {
+      setNotice("This mirror is a page; use Open or Copy.");
+      return;
+    }
+    if (saving) {
+      setNotice("A download is already running.");
       return;
     }
     const request = new AbortController();
     controller.current = request;
     setSaving(true);
     setProgress({ received: 0, total: null });
-    setNotice(`Saving ${current.label}\u2026`);
+    setNotice(`Saving ${target.label}\u2026`);
     try {
       const path = await saveDownload({
-        url: current.url,
+        url: target.url,
         directory,
-        filename: current.filename,
+        filename: target.filename,
         signal: request.signal,
         onProgress: (value) => {
           if (mounted.current) setProgress(value);
@@ -101,6 +109,12 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
     }
   }
 
+  function primary(target = current) {
+    if (!target) return;
+    if (target.direct) void saveSelected(target);
+    else openSelected(target);
+  }
+
   function close() {
     if (saving) {
       controller.current?.abort();
@@ -116,7 +130,8 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
     else if (name === "down" || name === "j") move(1);
     else if (name === "pageup") move(-visible);
     else if (name === "pagedown") move(visible);
-    else if (name === "return" || name === "enter" || name === "o") openSelected();
+    else if (name === "return" || name === "enter") primary();
+    else if (name === "o") openSelected();
     else if (name === "c") copySelected();
     else if (name === "s") void saveSelected();
   });
@@ -154,8 +169,7 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
                   const now = Date.now();
                   if (lastClick.current?.key === option.key && now - lastClick.current.time < 450) {
                     lastClick.current = null;
-                    if (openExternal(option.url)) setNotice(`Opening ${option.label}\u2026`);
-                    else setNotice("This link cannot be opened.");
+                    primary(option);
                   } else {
                     lastClick.current = { key: option.key, time: now };
                   }
@@ -166,7 +180,7 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
                 <text wrapMode="none">
                   <span fg={focused ? theme.accent : theme.dim}>{focused ? "\u203a" : " "}</span>
                   <span fg={focused ? theme.selectedText : theme.text}>{` ${truncate(option.label, Math.max(12, panelWidth - 16))}`}</span>
-                  <span fg={focused ? theme.text : theme.dim}>{`  ${option.direct ? "file" : "page"}`}</span>
+                  <span fg={focused ? theme.text : theme.dim}>{`  ${option.kind === "magnet" ? "magnet" : option.direct ? "file" : "page"}`}</span>
                 </text>
               </box>
             );
@@ -175,12 +189,16 @@ export function DownloadMenu({ options, directory, width, height, inputLock, onC
         {notice ? <text fg={theme.accentSoft} wrapMode="none">{truncate(notice, panelWidth - 4)}</text> : null}
         {saving ? <text fg={theme.warning} wrapMode="none">{truncate(`Saving\u2026 ${progressText}  esc cancel`, panelWidth - 4)}</text> : null}
         <box flexDirection="row" gap={1} paddingTop={1}>
-          <ActionButton label="Open" hint="enter" onPress={openSelected} disabled={!current} />
+          {current?.direct ? (
+            <ActionButton label="Save" hint="enter / s" onPress={() => void saveSelected()} disabled={saving} />
+          ) : (
+            <ActionButton label="Open" hint="enter" onPress={() => openSelected()} disabled={!current} />
+          )}
+          <ActionButton label="Open" hint="o" onPress={() => openSelected()} disabled={!current} />
           <ActionButton label="Copy" hint="c" onPress={copySelected} disabled={!current} />
-          <ActionButton label="Save" hint={current?.direct ? "s" : "page only"} onPress={() => void saveSelected()} disabled={!current?.direct || saving} />
           <ActionButton label="Close" hint="esc" onPress={close} />
         </box>
-        <text fg={theme.dim}>{"A DDL mirror opens in the browser; Save is offered only for direct public files."}</text>
+        <text fg={theme.dim}>{"Enter saves direct files \u00b7 o opens pages and magnets"}</text>
       </box>
     </box>
   );

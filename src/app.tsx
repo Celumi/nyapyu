@@ -121,6 +121,7 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
   const inputLock = useRef(false);
   const helpRef = useRef(false);
   const settingsRef = useRef(false);
+  const searchWelcomeRef = useRef(false);
 
   useEffect(() => {
     inputLock.current = searching || help;
@@ -153,6 +154,7 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
 
   function beginSearch(initial = "") {
     if (inputLock.current || settingsRef.current) return;
+    searchWelcomeRef.current = welcome;
     setWelcome(false);
     if (help) {
       setHelp(false);
@@ -170,11 +172,16 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
     inputLock.current = false;
     setSearching(false);
     setDraft(query);
+    if (searchWelcomeRef.current) {
+      searchWelcomeRef.current = false;
+      setWelcome(true);
+    }
   }
 
   function commitSearch() {
     searchingRef.current = false;
     inputLock.current = false;
+    searchWelcomeRef.current = false;
     setSearching(false);
     setWelcome(false);
     setTab("browse");

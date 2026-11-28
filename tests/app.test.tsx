@@ -553,6 +553,9 @@ test("launch accepts typing directly and starts a search", async () => {
     expect(launch).toContain("Search releases, titles");
     await type(setup, "needy");
     await waitFor(setup, (value) => value.includes("/ needy") && !value.includes("a quiet catalog"));
+    await press(setup, KeyCodes.ESCAPE);
+    await waitFor(setup, (value) => value.includes("a quiet catalog"));
+    await type(setup, "needy");
     await press(setup, KeyCodes.RETURN);
     await waitFor(setup, (value) => value.includes("Search Results") && value.includes("SECOND RESULT"));
   } finally {
@@ -640,7 +643,7 @@ test("the download menu lists named sources and saves a direct torrent", async (
     const menu = await waitFor(setup, (value) => value.includes("Downloads") && value.includes("AkiraBox"));
     expect(menu).toContain("AkiraBox");
     expect(menu).toContain("Save");
-    await press(setup, "s");
+    await press(setup, KeyCodes.RETURN);
     await waitFor(setup, (value) => value.includes("Saved"));
     const files = await readFile(path.join(setup.configDir, "downloads", "[SubsPlease] NEEDY GIRL OVERDOSE - 09 (1080p) [AAA].torrent"), "utf8");
     expect(files).toBe("torrent-bytes");
