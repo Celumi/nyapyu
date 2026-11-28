@@ -5,6 +5,7 @@ import { useImagesEnabled } from "./config-context";
 import { coverUrl } from "../feed/client";
 import { formatBytes, padEnd, padStart, truncate } from "../feed/format";
 import type { EpisodeDetail, FeedApi, SeriesDetail } from "../feed/types";
+import { CachedImage } from "./CachedImage";
 import { theme } from "./theme";
 import { EmptyState, ErrorState, Footer, LoadingState, SectionTitle, clampWindow, useDoubleClick } from "./ui";
 
@@ -207,8 +208,8 @@ export function EpisodeScreen({ client, eid, active, onOpenRelease, onOpenSeries
               <text fg={theme.accentWarm}>{data.episode_number ? `Episode ${data.episode_number}` : "Episode"}</text>
               {picurl ? (
                 showCover ? (
-                  <image
-                    source={coverUrl(picurl)}
+                  <CachedImage
+                    url={coverUrl(picurl)}
                     fit="cover"
                     width={COVER_WIDTH}
                     height={14}

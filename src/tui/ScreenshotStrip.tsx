@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Screenshot } from "../feed/types";
 import { formatTimecode, screenshotSource, screenshotTime } from "../feed/format";
+import { CachedImage } from "./CachedImage";
 import { theme } from "./theme";
 
 export function ScreenshotStrip({
@@ -63,8 +64,8 @@ export function ScreenshotStrip({
             {failed[source.preview] ? (
               <text fg={theme.link}>{`[${formatTimecode(screenshotTime(shot))}]`}</text>
             ) : (
-              <image
-                source={source.preview}
+              <CachedImage
+                url={source.preview}
                 fit="cover"
                 width={Math.max(10, cellWidth - 1)}
                 height={5}

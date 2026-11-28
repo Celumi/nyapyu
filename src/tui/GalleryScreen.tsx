@@ -18,6 +18,7 @@ import {
   truncate,
 } from "../feed/format";
 import type { FeedApi, FeedFile, FeedRelease } from "../feed/types";
+import { CachedImage } from "./CachedImage";
 import { DownloadMenu } from "./DownloadMenu";
 import { ScreenshotStrip } from "./ScreenshotStrip";
 import { theme } from "./theme";
@@ -99,7 +100,7 @@ export function GalleryScreen({ client, active, fileId, release, downloadDirecto
   const shot = shots[safeShotIndex] ?? null;
   const source = shot ? screenshotSource(shot) : null;
   const imageMode = supportsImages ? imageOverride ?? true : false;
-  const isFailed = Boolean(source && failed.has(source.preview));
+  const isFailed = Boolean(source && failed.has(source.original));
   const showImage = Boolean(imageMode && shot && source && !isFailed);
   const downloads = downloadOptions(release, media, shot);
   const subtitleCount = media ? subtitleAttachments(media).length : 0;
@@ -263,12 +264,14 @@ export function GalleryScreen({ client, active, fileId, release, downloadDirecto
           <box flexDirection="row" flexGrow={1} overflow="hidden">
             <box flexDirection="column" flexGrow={1} width={imageWidth} overflow="hidden">
               {showImage && shot && source ? (
-                <image
-                  source={source.preview}
+                <CachedImage
+                  url={source.original}
+                  placeholder={source.preview}
                   fit="fit"
                   width={imageWidth}
                   height={imageHeight}
-                  onError={() => setFailed((value) => new Set(value).add(source.preview))}
+                  retryKey={reloadKey}
+                  onError={() => setFailed((value) => new Set(value).add(source.original))}
                 />
               ) : shot ? (
                 <box flexDirection="column" flexGrow={1} paddingTop={1}>

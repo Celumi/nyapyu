@@ -6,6 +6,7 @@ import { useImagesEnabled } from "./config-context";
 import { coverUrl } from "../feed/client";
 import { dayLabel, feedDate, padEnd, padStart, relativeTime, releaseCountLabel, truncate } from "../feed/format";
 import type { EpisodeDetail, EpisodeRow, FeedApi, SeriesDetail, SeriesRow } from "../feed/types";
+import { CachedImage } from "./CachedImage";
 import { theme } from "./theme";
 import {
   DaySeparator,
@@ -43,8 +44,8 @@ function Cover({
 }) {
   if (supportsImages && !failed) {
     return (
-      <image
-        source={coverUrl(picurl)}
+      <CachedImage
+        url={coverUrl(picurl)}
         fit="cover"
         width={Math.min(width, 24)}
         height={14}
