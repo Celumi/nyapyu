@@ -26,7 +26,9 @@ The catalog excludes hentai through the Feed's `hentai=0` filter. Series, episod
 
 ## Images
 
-Kitty and sixel terminals get inline covers, thumbnails and previews. Other terminals use a text view with the frame timecode, counter, track label and a labelled Open original / Copy link action. `i` toggles image and text mode when the terminal supports images. Image failures fall back to text for that URL without disabling later frames or neighboring thumbnails. Original frames are loaded only on Open original or Save.
+Kitty and sixel terminals get inline covers, thumbnails and previews. The current gallery frame uses the full original PNG while thumbnails use the small Feed previews, so the selected image stays sharp without downloading every original. Other terminals use a text view with the frame timecode, counter, track label and a labelled Open original / Copy link action. `i` toggles image and text mode when the terminal supports images. Image failures fall back to text for that URL without disabling later frames or neighboring thumbnails.
+
+Fetched image bytes are kept in a session cache shared by covers and screenshots: at most 32 MiB and 48 entries, with least-recently-used eviction. Originals are loaded only for the current gallery frame or on explicit Open/Save, never for the thumbnail row.
 
 ## Settings
 
@@ -42,7 +44,7 @@ Writes are atomic. A missing file uses defaults; a damaged or partially invalid 
 
 ## Downloads
 
-`d` opens one menu from View, File or Screenshots. It lists Torrent, Magnet, NZB, named DDL mirrors, audio mirrors, subtitle attachments and the current original frame only when that URL exists. Open sends magnet, page and direct links to the system handler; Copy copies the URL; Save is offered only for direct public files.
+`d` opens one menu from View, File or Screenshots. It lists Torrent, Magnet, NZB, named DDL mirrors, audio mirrors, subtitle attachments and the current original frame only when that URL exists. `Enter`/`s` downloads direct files through Nyapyu itself, `o` opens a source or magnet in the system handler, and `c` copies the URL. HTML mirror pages stay pages: open them in the browser rather than pretending they are direct files.
 
 Save streams to a `.part` file in the configured folder, reports bytes when the server sends a length, and renames atomically. Conflicts get a numeric suffix; cancellation and network/write errors remove the partial file. This app does not include a torrent engine or player.
 
