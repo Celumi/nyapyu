@@ -194,4 +194,3 @@ export function clampWindow(selected: number, count: number, rows: number): numb
   const size = Math.max(1, Math.min(rows, count));
   return Math.max(0, Math.min(selected - Math.floor(size / 2), count - size));
 }
-
