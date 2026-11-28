@@ -40,13 +40,12 @@ export function Spinner({ label }: { label: string }) {
   return <text fg={theme.accentSoft}>{`${glyph} ${label}`}</text>;
 }
 
-export function Wordmark({ width, height, forceLarge = false }: { width: number; height: number; forceLarge?: boolean }) {
-  const large = width >= 76 && (forceLarge || height >= 29);
+export function Wordmark({ width, large }: { width: number; large: boolean }) {
   if (!large) {
     return (
-      <text>
+      <text wrapMode="none">
         <span fg={theme.accent}>{"NYAPYU"}</span>
-        <span fg={theme.dim}>{"  /  anime catalog"}</span>
+        {width >= 28 ? <span fg={theme.dim}>{"  /  anime catalog"}</span> : null}
       </text>
     );
   }

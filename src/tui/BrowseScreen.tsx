@@ -42,17 +42,20 @@ interface BrowseRow {
 }
 
 interface Columns {
-  width: number;
   title: number;
+  time: boolean;
+  swarm: boolean;
   files: boolean;
   status: boolean;
 }
 
 function columns(width: number): Columns {
+  const time = width >= 36;
+  const swarm = width >= 60;
   const files = width >= 84;
   const status = width >= 84;
-  const fixed = 1 + 1 + 5 + 2 + 8 + 2 + 10 + (files ? 2 + 8 : 0) + (status ? 2 + 10 : 0);
-  return { width, title: Math.max(12, width - fixed), files, status };
+  const fixed = 2 + (time ? 6 : 0) + 9 + (swarm ? 11 : 0) + (files ? 10 : 0) + (status ? 12 : 0);
+  return { title: Math.max(1, width - fixed), time, swarm, files, status };
 }
 
 function CatalogLine({ item, active, hover, width }: {
@@ -72,10 +75,10 @@ function CatalogLine({ item, active, hover, width }: {
   return (
     <text bg={rowBg} wrapMode="none">
       <span fg={active ? theme.accent : theme.dim}>{active ? "\u203a" : " "}</span>
-      <span fg={active ? theme.selectedText : theme.dim}>{` ${time} `}</span>
+      <span fg={active ? theme.selectedText : theme.dim}>{layout.time ? ` ${time} ` : " "}</span>
       <span fg={active ? theme.selectedText : hover ? theme.hoverText : theme.text}>{padEnd(item.title, layout.title)}</span>
       <span fg={active ? theme.text : theme.muted}>{` ${padStart(size, 8)}`}</span>
-      <span fg={seeds > 0 ? theme.success : theme.dim}>{` ${padStart(`\u2191${seeds} \u2193${leeches}`, 10)}`}</span>
+      {layout.swarm ? <span fg={seeds > 0 ? theme.success : theme.dim}>{` ${padStart(`\u2191${seeds} \u2193${leeches}`, 10)}`}</span> : null}
       {layout.files ? <span fg={active ? theme.text : theme.dim}>{`  ${padStart(files || "\u2014", 8)}`}</span> : null}
       {layout.status ? <span fg={active ? theme.accentSoft : theme.muted}>{`  ${padStart(status ?? "\u2014", 10)}`}</span> : null}
     </text>
@@ -86,10 +89,10 @@ function ColumnHeader({ width }: { width: number }) {
   const layout = columns(width);
   return (
     <text fg={theme.dim} wrapMode="none">
-      <span>{"   Time "}</span>
+      <span>{layout.time ? "   Time " : "  "}</span>
       <span>{padEnd("Release", layout.title)}</span>
       <span>{` ${padStart("Size", 8)}`}</span>
-      <span>{` ${padStart("Swarm", 10)}`}</span>
+      {layout.swarm ? <span>{` ${padStart("Swarm", 10)}`}</span> : null}
       {layout.files ? <span>{`  ${padStart("Files", 8)}`}</span> : null}
       {layout.status ? <span>{`  ${padStart("Status", 10)}`}</span> : null}
     </text>
@@ -241,9 +244,17 @@ export function BrowseScreen({
   const listWidth = Math.max(20, width - 2 - (wide ? PREVIEW_WIDTH + 1 : 0));
   const compact = height < 30 || width < 76;
   const showMark = !query && !compact && height >= 32;
-  const visibleRows = Math.max(4, height - (showMark ? 16 : 10));
-  const windowStart = clampWindow(selected, items.length, visibleRows);
-  const rows = items.slice(windowStart, windowStart + visibleRows);
+  const visibleRows = Math.max(1, height - (showMark ? 13 : 7));
+  const catalogRows = items.flatMap<{ item: FeedRelease; position: number } | { day: string; position: number }>((item, position) => {
+    const day = feedDate(item.timestamp)?.day ?? "";
+    const previousDay = feedDate(items[position - 1]?.timestamp)?.day ?? "";
+    return day && day !== previousDay ? [{ day, position }, { item, position }] : [{ item, position }];
+  });
+  const selectedRow = catalogRows.findIndex((row) => "item" in row && row.position === selected);
+  const windowStart = clampWindow(selectedRow, catalogRows.length, visibleRows);
+  const rows = catalogRows.slice(windowStart, windowStart + visibleRows);
+  const lastRow = rows.at(-1);
+  if (lastRow && "day" in lastRow) rows.pop();
   const current = items[Math.min(selected, Math.max(0, items.length - 1))];
   const title = query ? "Search Results" : "Latest Releases";
   const meta = query ? `"${query}"` : "newest public releases";
@@ -351,12 +362,12 @@ export function BrowseScreen({
 
   return (
     <box flexDirection="column" height="100%" width="100%" paddingLeft={1} paddingRight={1}>
-      {showMark ? <Wordmark width={width} height={height} /> : null}
+      {showMark ? <Wordmark width={width} large /> : null}
       <SectionTitle title={title} meta={truncate(meta, Math.max(8, width - title.length - 8))} width={width} />
       <box flexDirection="row" gap={2} paddingBottom={0}>
         <FilterChip label="Sort" value={SORT_LABEL[sort]} onPress={cycleSort} />
         <FilterChip label="HQ" value={hq ? "only" : "all"} onPress={() => setHq((value) => !value)} />
-        <FilterChip label="Hentai" value="excluded" />
+        {width >= 48 ? <FilterChip label="Hentai" value="excluded" /> : null}
       </box>
       <box flexDirection="row" flexGrow={1} overflow="hidden">
         <box flexDirection="column" flexGrow={1} width={listWidth} overflow="hidden" onMouseScroll={(event) => {
@@ -371,36 +382,24 @@ export function BrowseScreen({
           ) : items.length === 0 ? (
             <EmptyState message={query ? `No releases match "${query}".` : "No recent releases."} />
           ) : (
-            rows.map((item, index) => {
-              const position = windowStart + index;
-              const before = items[position - 1];
-              const day = feedDate(item.timestamp)?.day ?? "";
-              const priorDay = feedDate(before?.timestamp)?.day ?? "";
+            rows.map((row) => {
+              if ("day" in row) return <DaySeparator key={`day-${row.position}`} label={dayLabel(row.day)} width={listWidth} />;
+              const { item, position } = row;
               const isSelected = position === selected;
               return (
-                <box key={item.id} flexDirection="column">
-                  {day && (position === 0 || day !== priorDay) ? <DaySeparator label={dayLabel(day)} width={listWidth} /> : null}
-                  <box
-                    onMouseDown={(event) => {
-                      if (event.button !== 0) return;
-                      setSelected(position);
-                      if (doubleClick(item.id)) open(position);
-                    }}
-                    onMouseScroll={(event) => {
-                      if (event.scroll?.direction === "up") move(-3);
-                      else if (event.scroll?.direction === "down") move(3);
-                    }}
-                    onMouseMove={() => setHovered(position)}
-                    onMouseOver={() => setHovered(position)}
-                    onMouseOut={() => setHovered((value) => (value === position ? -1 : value))}
-                  >
-                    <CatalogLine
-                      item={item}
-                      active={isSelected}
-                      hover={hovered === position && !isSelected}
-                      width={listWidth}
-                    />
-                  </box>
+                <box
+                  key={item.id}
+                  flexShrink={0}
+                  onMouseDown={(event) => {
+                    if (event.button !== 0) return;
+                    setSelected(position);
+                    if (doubleClick(item.id)) open(position);
+                  }}
+                  onMouseMove={() => setHovered(position)}
+                  onMouseOver={() => setHovered(position)}
+                  onMouseOut={() => setHovered((value) => (value === position ? -1 : value))}
+                >
+                  <CatalogLine item={item} active={isSelected} hover={hovered === position && !isSelected} width={listWidth} />
                 </box>
               );
             })

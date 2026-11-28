@@ -563,6 +563,66 @@ test("launch accepts typing directly and starts a search", async () => {
   }
 });
 
+test("launch keeps its controls visible after resizing to narrow and short terminals", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, startScreen: "launch", config: { motion: "reduced" } });
+  try {
+    for (const [width, height] of [[120, 35], [80, 12], [42, 12]]) {
+      await act(async () => setup.resize(width, height));
+      await settle(setup);
+      const frame = setup.captureCharFrame();
+      for (const label of ["Browse", "Series", width < 60 ? "Episodes" : "Episode Updates", "Search releases", "settings", "quit"]) {
+        expect(frame).toContain(label);
+      }
+      if (height === 12) expect(frame).not.toContain("███╗");
+    }
+  } finally {
+    await close(setup);
+  }
+});
+
+test("launch leaves decorative text inert and supports tabbing to a catalog", async () => {
+  const setup = await renderApp(fakeClient(), { width: 96, height: 28, kittyKeyboard: true, startScreen: "launch", config: { motion: "reduced" } });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("a quiet catalog"));
+    const lines = frame.split("\n");
+    const row = lines.findIndex((line) => line.includes("a quiet catalog"));
+    await act(async () => {
+      await setup.mockMouse.click(lines[row].indexOf("a quiet catalog") + 1, row);
+    });
+    await settle(setup);
+    expect(setup.captureCharFrame()).toContain("a quiet catalog");
+    await act(async () => {
+      await setup.mockInput.pressKey(KeyCodes.TAB);
+      await setup.mockInput.pressKey(KeyCodes.RETURN);
+    });
+    await waitFor(setup, (value) => value.includes("Series Updates") && !value.includes("a quiet catalog"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("short browse keeps the selected release visible across date separators", async () => {
+  const items = Array.from({ length: 12 }, (_, index) => ({
+    ...releaseA,
+    id: releaseA.id + index,
+    title: `Release ${index + 1}`,
+    timestamp: 1764342000 - index * 86_400,
+  }));
+  const setup = await renderApp(fakeClient({ listRecent: async () => items }), { width: 80, height: 12, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases") && value.includes("Release 1"));
+    for (let index = 0; index < items.length; index += 1) await press(setup, "j");
+    const frame = await waitFor(setup, (value) => /›[^\n]*Release 12/.test(value));
+    expect(frame).toContain("enter");
+    await act(async () => setup.resize(42, 12));
+    const narrow = await waitFor(setup, (value) => value.includes("Release 12"));
+    expect(narrow).toMatch(/›[^\n]*Release 12[^\n]*GiB/);
+    expect(narrow).not.toContain("Swarm");
+  } finally {
+    await close(setup);
+  }
+});
+
 test("settings validates a custom accent, saves it and restarts with it", async () => {
   let setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
   try {

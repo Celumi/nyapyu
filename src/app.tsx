@@ -115,6 +115,7 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
   const [warnings, setWarnings] = useState<string[]>(boot.warnings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [welcome, setWelcome] = useState(boot.config.startScreen === "launch");
+  const welcomeTab = useRef<Tab>("browse");
   const nextKey = useRef(1);
   const searchingRef = useRef(false);
   const draftRef = useRef("");
@@ -264,12 +265,13 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
       else if (name === "?" || event.sequence === "?") openHelp();
       else if (name === ",") openSettings();
       else if (name === "return" || name === "enter") {
-        setWelcome(false);
-        setTab("browse");
+        switchTab(welcomeTab.current);
+      } else if (name === "tab" || name === "left" || name === "right") {
+        const step = name === "left" || event.shift ? -1 : 1;
+        welcomeTab.current = TABS[(TABS.indexOf(welcomeTab.current) + step + TABS.length) % TABS.length];
+        setTab(welcomeTab.current);
       } else if (name === "1" || name === "2" || name === "3") {
-        const next = TABS[Number(name) - 1];
-        setWelcome(false);
-        activateTab(next);
+        switchTab(TABS[Number(name) - 1]);
       } else if (name === "/" || event.sequence === "/") beginSearch();
       else if (!event.ctrl && !event.meta && event.sequence.length === 1 && event.sequence >= " ") {
         beginSearch(event.sequence);
@@ -413,11 +415,9 @@ export function App({ client = defaultClient, configPath, initialConfig }: { cli
               <WelcomeScreen
                 width={width}
                 height={height}
+                focusedTab={tab}
                 onSearch={() => beginSearch()}
-                onTab={(next) => {
-                  setWelcome(false);
-                  activateTab(next);
-                }}
+                onTab={switchTab}
                 onSettings={openSettings}
               />
             ) : null}

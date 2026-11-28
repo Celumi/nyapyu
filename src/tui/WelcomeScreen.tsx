@@ -1,78 +1,83 @@
 import { useEffect, useState } from "react";
 import { truncate } from "../feed/format";
-import { reducedMotion, theme } from "./theme";
-import { Footer, Wordmark } from "./ui";
+import { mixColor, reducedMotion, theme } from "./theme";
+import { Footer, Wordmark, type Tab } from "./ui";
+
+const DESTINATIONS: { tab: Tab; label: string; short: string; hint: string }[] = [
+  { tab: "browse", label: "Browse", short: "Browse", hint: "1" },
+  { tab: "series", label: "Series Updates", short: "Series", hint: "2" },
+  { tab: "episodes", label: "Episode Updates", short: "Episodes", hint: "3" },
+];
 
 export function WelcomeScreen({
   width,
   height,
+  focusedTab,
   onSearch,
   onTab,
   onSettings,
 }: {
   width: number;
   height: number;
+  focusedTab: Tab;
   onSearch: () => void;
-  onTab: (tab: "browse" | "series" | "episodes") => void;
+  onTab: (tab: Tab) => void;
   onSettings: () => void;
 }) {
-  const [reveal, setReveal] = useState(reducedMotion() ? 1 : 0.3);
+  const [reveal, setReveal] = useState(reducedMotion() ? 1 : 0);
+  const [searchHovered, setSearchHovered] = useState(false);
 
   useEffect(() => {
     if (reducedMotion()) return;
-    let step = 0;
+    const started = performance.now();
     const timer = setInterval(() => {
-      step += 1;
-      setReveal(Math.min(1, 0.3 + step * 0.18));
-      if (step >= 4) clearInterval(timer);
-    }, 55);
+      const progress = Math.min(1, (performance.now() - started) / 320);
+      setReveal(1 - (1 - progress) ** 3);
+      if (progress === 1) clearInterval(timer);
+    }, 32);
     return () => clearInterval(timer);
   }, []);
 
-  const searchWidth = Math.max(36, Math.min(68, width - 8));
-  const large = width >= 76;
+  const large = width >= 76 && height >= 20;
+  const compact = width < 60;
+  const searchWidth = Math.max(1, Math.min(68, width - 4));
+  const searchLabel = truncate(compact ? "Search releases" : "Search releases, titles, episode numbers", Math.max(0, searchWidth - 6));
+  const accent = searchHovered ? theme.hoverText : mixColor(theme.border, theme.accent, reveal);
   return (
-    <box flexDirection="column" height="100%" width="100%" alignItems="center" justifyContent="center" paddingLeft={1} paddingRight={1}>
-      <box
-        flexDirection="column"
-        alignItems="center"
-        opacity={reveal}
-        overflow="hidden"
-        onMouseDown={(event) => {
-          if (event.button === 0) onTab("browse");
-        }}
-      >
-        <Wordmark width={width} height={height} forceLarge={large} />
-        <text fg={theme.muted} paddingTop={1}>{"a quiet catalog for anime releases"}</text>
+    <box flexDirection="column" height="100%" width="100%">
+      <box flexDirection="column" flexGrow={1} minHeight={0} alignItems="center" justifyContent="center" overflow="hidden">
+        <box flexDirection="column" alignItems="center" opacity={0.55 + reveal * 0.45}>
+          <Wordmark width={width} large={large} />
+          {large ? <text fg={theme.muted} paddingTop={1}>{"a quiet catalog for anime releases"}</text> : null}
+        </box>
         <box
           flexDirection="row"
           width={searchWidth}
           border
           borderStyle="rounded"
-          borderColor={theme.accent}
-          backgroundColor={theme.selectedBg}
+          borderColor={accent}
+          backgroundColor={searchHovered ? theme.hoverBg : theme.selectedBg}
           paddingLeft={1}
           paddingRight={1}
           marginTop={1}
+          onMouseOver={() => setSearchHovered(true)}
+          onMouseOut={() => setSearchHovered(false)}
           onMouseDown={(event) => {
             if (event.button !== 0) return;
-            event.stopPropagation();
             onSearch();
           }}
         >
           <text fg={theme.accent}>{"\u276f "}</text>
-          <text fg={theme.muted}>{"Search releases, titles, episode numbers"}</text>
+          <text fg={searchHovered ? theme.hoverText : theme.muted} wrapMode="none">{searchLabel}</text>
         </box>
-        <box flexDirection="row" gap={1} paddingTop={1}>
-          <WelcomeAction label="Browse" hint="enter" active onPress={() => onTab("browse")} />
-          <WelcomeAction label="Series Updates" hint="2" onPress={() => onTab("series")} />
-          <WelcomeAction label="Episode Updates" hint="3" onPress={() => onTab("episodes")} />
+        <box flexDirection="row" gap={compact ? 0 : 1} paddingTop={1}>
+          {DESTINATIONS.map(({ tab, label, short, hint }) => (
+            <WelcomeAction key={tab} label={compact ? short : label} hint={hint} active={tab === focusedTab} onPress={() => onTab(tab)} />
+          ))}
         </box>
-        <box flexDirection="row" gap={1} paddingTop={1}>
-          <text fg={theme.dim}>{truncate("Type to search, or pick a catalog.", Math.max(20, width - 8))}</text>
-        </box>
+        {large ? <text fg={theme.dim} paddingTop={1}>{"Tab selects a catalog · Enter opens it"}</text> : null}
       </box>
-      <box position="absolute" bottom={0} left={0} width="100%">
+      <box flexShrink={0} width="100%">
         <Footer
           hints={[
             { key: ",", label: "settings" },
@@ -88,20 +93,22 @@ export function WelcomeScreen({
 }
 
 function WelcomeAction({ label, hint, onPress, active = false }: { label: string; hint: string; onPress: () => void; active?: boolean }) {
+  const [hovered, setHovered] = useState(false);
   return (
     <box
       onMouseDown={(event) => {
         if (event.button !== 0) return;
-        event.stopPropagation();
         onPress();
       }}
-      backgroundColor={active ? theme.selectedBg : undefined}
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      backgroundColor={hovered ? theme.hoverBg : active ? theme.selectedBg : undefined}
       paddingLeft={1}
       paddingRight={1}
     >
-      <text fg={active ? theme.accent : theme.muted}>
+      <text fg={hovered ? theme.hoverText : active ? theme.accent : theme.muted} wrapMode="none">
         {label}
-        <span fg={theme.dim}>{`  ${hint}`}</span>
+        <span fg={theme.dim}>{` ${hint}`}</span>
       </text>
     </box>
   );
