@@ -1,10 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createTestRenderer, KeyCodes } from "@opentui/core/testing";
 import type { TestRendererSetup } from "@opentui/core/testing";
 import { createRoot } from "@opentui/react";
 import type { Root } from "@opentui/react";
 import { App } from "../src/app";
+import { defaultConfig, loadConfig, saveConfig } from "../src/config";
+import type { AppConfig, StartScreen } from "../src/config";
 import type {
   Attachment,
   EpisodeDetail,
@@ -42,6 +47,8 @@ const fileA: FeedFile = {
   name: "[SubsPlease] NEEDY GIRL OVERDOSE - 01v2 (1080p) [AAA].mkv",
   size: 1_502_902_860,
   processed: true,
+  md5: "F429F714E52AB250D1E5E1DFC0B8059F",
+  sha1: "99F8D0AA76A4352923543BE20681DA54BCC2D4CD",
   screenshots: SHOTS,
   attachments: [subtitle],
   links: { AkiraBox: "https://example.test/akira", GoFile: "https://example.test/gofile" },
@@ -176,14 +183,21 @@ function fakeClient(overrides: Partial<FeedApi> = {}): FeedApi {
 
 interface Harness extends TestRendererSetup {
   root: Root;
+  configPath: string;
+  configDir: string;
 }
 type Setup = Harness;
+const tempDirs: string[] = [];
+
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 async function settle(setup: Setup): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 15));
+    await setup.renderOnce();
   });
-  await setup.renderOnce();
 }
 
 async function waitFor(setup: Setup, predicate: (frame: string) => boolean): Promise<string> {
@@ -199,32 +213,59 @@ async function press(setup: Setup, key: string): Promise<void> {
   await act(async () => {
     await setup.mockInput.pressKey(key);
     await new Promise((resolve) => setTimeout(resolve, 10));
+    await setup.renderOnce();
   });
-  await setup.renderOnce();
 }
 
 async function type(setup: Setup, text: string): Promise<void> {
   await act(async () => {
     await setup.mockInput.typeText(text);
     await new Promise((resolve) => setTimeout(resolve, 10));
+    await setup.renderOnce();
   });
-  await setup.renderOnce();
 }
 
-async function renderApp(client: FeedApi, options: { width: number; height: number; kittyKeyboard?: boolean }): Promise<Harness> {
+async function renderApp(
+  client: FeedApi,
+  options: {
+    width: number;
+    height: number;
+    kittyKeyboard?: boolean;
+    startScreen?: StartScreen;
+    config?: Partial<AppConfig>;
+    configPath?: string;
+    loadExisting?: boolean;
+    skipInitialConfig?: boolean;
+  },
+): Promise<Harness> {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const setup = await createTestRenderer(options);
+  const configDir = options.configPath ? path.dirname(options.configPath) : await mkdtemp(path.join(tmpdir(), "nyapyu-app-"));
+  if (!options.configPath) tempDirs.push(configDir);
+  const configPath = options.configPath ?? path.join(configDir, "config.json");
+  const config: AppConfig = options.loadExisting
+    ? (await loadConfig(configPath)).config
+    : {
+        ...defaultConfig(),
+        startScreen: options.startScreen ?? "browse",
+        downloadDir: path.join(configDir, "downloads"),
+        ...options.config,
+      };
+  if (!options.loadExisting) await saveConfig(config, configPath);
+  const setup = await createTestRenderer({ width: options.width, height: options.height, kittyKeyboard: options.kittyKeyboard });
   const root = createRoot(setup.renderer);
   await act(async () => {
-    root.render(<App client={client} />);
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    root.render(options.skipInitialConfig ? <App client={client} configPath={configPath} /> : <App client={client} configPath={configPath} initialConfig={config} />);
+    await new Promise((resolve) => setTimeout(resolve, 400));
   });
   await setup.renderOnce();
-  return Object.assign(setup, { root });
+  return Object.assign(setup, { root, configPath, configDir });
 }
 
 async function close(setup: Setup): Promise<void> {
   if (!setup.renderer.isDestroyed) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     await act(async () => {
       setup.root.unmount();
     });
@@ -296,18 +337,20 @@ test("view, file and gallery keep the selected row and switch frames and subtitl
   try {
     await waitFor(setup, (value) => value.includes("Latest Releases") && value.includes("NEEDY GIRL"));
     await press(setup, KeyCodes.RETURN);
-    await waitFor(setup, (value) => value.includes("Source links") && value.includes("Files"));
+    const view = await waitFor(setup, (value) => value.includes("Source links") && value.includes("Files"));
+    expect(view).toContain("3 screenshots · 1 subtitle track");
     await press(setup, KeyCodes.RETURN);
     const file = await waitFor(setup, (value) => value.includes("File size") && value.includes("01v2"));
+    expect(file).toContain("3 screenshots · 1 subtitle track");
     expect(file).toContain("Download");
     expect(file).toContain("Hashes");
     await press(setup, "s");
-    const fallback = await waitFor(setup, (value) => value.includes("Track 1/2: No subtitles") && value.includes("3:57"));
-    expect(fallback).toContain("Open original");
+    const fallback = await waitFor(setup, (value) => value.includes("Track 1/2") && value.includes("No subtitles") && value.includes("3:57"));
+    expect(fallback).toContain("Open image");
     expect(fallback).toContain("text mode");
     await press(setup, KeyCodes.ARROW_DOWN);
-    const track = await waitFor(setup, (value) => value.includes("Track 2/2: English") && value.includes("4:00"));
-    expect(track).toContain("Tracks:");
+    const track = await waitFor(setup, (value) => value.includes("Track 2/2") && value.includes("English") && value.includes("4:00"));
+    expect(track).toContain("Choose from 2 tracks");
     await press(setup, KeyCodes.ARROW_RIGHT);
     await waitFor(setup, (value) => value.includes("8:00") && value.includes("2/3"));
     await press(setup, KeyCodes.ESCAPE);
@@ -351,9 +394,9 @@ test("single-file releases fall back to release-level screenshots and tracks", a
     await press(setup, KeyCodes.RETURN);
     await waitFor(setup, (value) => value.includes("File size") && value.includes("single-file"));
     await press(setup, "s");
-    await waitFor(setup, (value) => value.includes("Track 1/2: No subtitles"));
+    await waitFor(setup, (value) => value.includes("Track 1/2") && value.includes("No subtitles"));
     await press(setup, KeyCodes.ARROW_DOWN);
-    await waitFor(setup, (value) => value.includes("Track 2/2: Japanese"));
+    await waitFor(setup, (value) => value.includes("Track 2/2") && value.includes("Japanese"));
   } finally {
     await close(setup);
   }
@@ -409,10 +452,10 @@ test("help opens and closes without leaking keys into the catalog", async () => 
   try {
     await waitFor(setup, (value) => value.includes("Latest Releases"));
     await press(setup, "?");
-    const help = await waitFor(setup, (value) => value.includes("Keys") && value.includes("Every action is a key"));
+    const help = await waitFor(setup, (value) => value.includes("Keys") && value.includes("Every action has a key"));
     expect(help).toContain("Gallery");
     await press(setup, KeyCodes.ESCAPE);
-    await waitFor(setup, (value) => value.includes("Latest Releases") && !value.includes("Every action is a key"));
+    await waitFor(setup, (value) => value.includes("Latest Releases") && !value.includes("Every action has a key"));
   } finally {
     await close(setup);
   }
@@ -447,7 +490,7 @@ test("a key burst after help does not switch tabs", async () => {
     await act(async () => {
       await setup.mockInput.pressKeys(["?", "1"], 0);
     });
-    await waitFor(setup, (value) => value.includes("Every action is a key"));
+    await waitFor(setup, (value) => value.includes("Every action has a key"));
     await press(setup, KeyCodes.ESCAPE);
     const frame = await waitFor(setup, (value) => value.includes("Latest Releases"));
     expect(frame).not.toContain("Series Updates");
@@ -501,4 +544,300 @@ test("q destroys the renderer", async () => {
   await waitFor(setup, (value) => value.includes("Latest Releases"));
   await press(setup, "q");
   expect(setup.renderer.isDestroyed).toBe(true);
+});
+
+test("launch accepts typing directly and starts a search", async () => {
+  const setup = await renderApp(fakeClient(), { width: 80, height: 24, kittyKeyboard: true, startScreen: "launch" });
+  try {
+    const launch = await waitFor(setup, (value) => value.includes("a quiet catalog") && value.includes("Series Updates"));
+    expect(launch).toContain("Search releases, titles");
+    await type(setup, "needy");
+    await waitFor(setup, (value) => value.includes("/ needy") && !value.includes("a quiet catalog"));
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("Search Results") && value.includes("SECOND RESULT"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("settings validates a custom accent, saves it and restarts with it", async () => {
+  let setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    await press(setup, ",");
+    await waitFor(setup, (value) => value.includes("Settings") && value.includes("Palette"));
+    await press(setup, KeyCodes.ARROW_DOWN);
+    await press(setup, KeyCodes.RETURN);
+    await type(setup, "#00ff00");
+    const live = await waitFor(setup, (value) => value.includes("#00ff00"));
+    expect(live).toContain("Selection contrast");
+    await press(setup, KeyCodes.RETURN);
+    await press(setup, KeyCodes.ARROW_DOWN);
+    await press(setup, KeyCodes.ARROW_DOWN);
+    await press(setup, KeyCodes.ARROW_DOWN);
+    await press(setup, KeyCodes.ARROW_RIGHT);
+    await waitFor(setup, (value) => value.includes("Start screen") && value.includes("Series Updates"));
+    await press(setup, "s");
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    const saved = await loadConfig(setup.configPath);
+    expect(saved.config.accent).toBe("#00ff00");
+    expect(saved.config.startScreen).toBe("series");
+  } finally {
+    await close(setup);
+  }
+
+  setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true, configPath: path.join(setup.configDir, "config.json"), loadExisting: true });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("Series Updates") && value.includes("Romelia Senki"));
+    expect(frame).not.toContain("a quiet catalog");
+  } finally {
+    await close(setup);
+  }
+});
+
+test("invalid accents stay in the editor and are not written", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    await press(setup, ",");
+    await waitFor(setup, (value) => value.includes("Settings"));
+    await press(setup, KeyCodes.ARROW_DOWN);
+    await press(setup, KeyCodes.RETURN);
+    await type(setup, "#zzzzzz");
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("six-digit color"));
+    await press(setup, KeyCodes.ESCAPE);
+    await press(setup, KeyCodes.RETURN);
+    await type(setup, "#00ff00");
+    await press(setup, KeyCodes.ESCAPE);
+    await press(setup, "s");
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    expect((await loadConfig(setup.configPath)).config.accent).toBeNull();
+  } finally {
+    await close(setup);
+  }
+});
+
+test("the download menu lists named sources and saves a direct torrent", async () => {
+  let received = "";
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      received = "torrent-bytes";
+      return new Response(received, { headers: { "content-length": String(received.length), "content-type": "application/x-bittorrent" } });
+    },
+  });
+  const torrentUrl = `http://127.0.0.1:${server.port}/download/101/torrent`;
+  const client = fakeClient({
+    release: async () => ({ ...releaseA, torrent_url: torrentUrl }),
+  });
+  const setup = await renderApp(client, { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("Source links"));
+    await press(setup, "d");
+    const menu = await waitFor(setup, (value) => value.includes("Downloads") && value.includes("AkiraBox"));
+    expect(menu).toContain("AkiraBox");
+    expect(menu).toContain("Save");
+    await press(setup, "s");
+    await waitFor(setup, (value) => value.includes("Saved"));
+    const files = await readFile(path.join(setup.configDir, "downloads", "[SubsPlease] NEEDY GIRL OVERDOSE - 09 (1080p) [AAA].torrent"), "utf8");
+    expect(files).toBe("torrent-bytes");
+    expect(received).toBe("torrent-bytes");
+    await press(setup, KeyCodes.ESCAPE);
+    await waitFor(setup, (value) => value.includes("Source links") && value.includes("Files"));
+  } finally {
+    await close(setup);
+    server.stop(true);
+  }
+});
+
+test("mouse selects and opens rows, and header tabs are clickable", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    let frame = await waitFor(setup, (value) => value.includes("Latest Releases") && value.includes("SECOND RESULT"));
+    const lines = frame.split("\n");
+    const row = lines.findIndex((line) => line.includes("SECOND RESULT"));
+    expect(row).toBeGreaterThan(0);
+    const x = lines[row].indexOf("SECOND RESULT") + 2;
+    await act(async () => {
+      await setup.mockMouse.click(x, row);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    const clicked = await waitFor(setup, (value) => value.includes("Latest Releases"));
+    const selectedLine = clicked.split("\n").find((line) => line.includes("SECOND RESULT") && line.trimStart().startsWith("›"));
+    expect(selectedLine).toBeDefined();
+    const header = frame.split("\n")[0];
+    const seriesX = header.indexOf("Series") + 1;
+    await act(async () => {
+      await setup.mockMouse.click(seriesX, 0);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    frame = await waitFor(setup, (value) => value.includes("Series Updates"));
+    expect(frame).toContain("Series Updates");
+    await act(async () => {
+      await setup.mockMouse.click(header.indexOf("Browse") + 1, 0);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    frame = await waitFor(setup, (value) => value.includes("Latest Releases"));
+    const row2 = frame.split("\n").findIndex((line) => line.includes("SECOND RESULT") && !line.trimStart().startsWith("│"));
+    const x2 = frame.split("\n")[row2].indexOf("SECOND RESULT") + 2;
+    await act(async () => {
+      await setup.mockMouse.doubleClick(x2, row2);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await waitFor(setup, (value) => value.includes("SECOND RESULT") && value.includes("Source links"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("processing status renders as human columns instead of processing 12f", async () => {
+  const processing = { ...releaseA, status: "processing", num_files: 12 };
+  const setup = await renderApp(fakeClient({ listRecent: async () => [processing] }), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("NEEDY GIRL") && value.includes("Processing"));
+    expect(frame).toContain("12 files");
+    expect(frame).not.toContain("processing 12f");
+    expect(frame).not.toContain("12f");
+  } finally {
+    await close(setup);
+  }
+});
+
+test("the mouse wheel moves the catalog under the pointer", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("Latest Releases") && value.includes("NEEDY GIRL"));
+    const lines = frame.split("\n");
+    const row = lines.findIndex((line) => line.includes("NEEDY GIRL") && line.trimStart().startsWith("›"));
+    const x = lines[row].indexOf("NEEDY GIRL") + 2;
+    await act(async () => {
+      await setup.mockMouse.moveTo(x, row);
+      await setup.mockMouse.scroll(x, row, "down");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await settle(setup);
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("SINGLE RELEASE WITH LEVEL SHOTS") && value.includes("Source links"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("a gallery with sixteen tracks scrolls its track menu and keeps the frame time", async () => {
+  const baseShots = Array.from({ length: 5 }, (_, index) => ({
+    id: 900 + index,
+    title: `Screenshot at 00:0${index}:00`,
+    url: `https://example.test/base-${index}.png`,
+  }));
+  const attachments = Array.from({ length: 15 }, (_, index) => ({
+    id: 950 + index,
+    type: "subtitle" as const,
+    url: `https://example.test/sub-${index}.ass.xz`,
+    size: 1000,
+    info: { language: index === 15 ? "Japanese" : "English", format: "ASS", tracknum: index + 3 },
+    screenshots: baseShots.map((shot, shotIndex) => ({
+      ...shot,
+      id: 1200 + index * 10 + shotIndex,
+      title: `Screenshot at 00:0${shotIndex}:00`,
+      url: `https://example.test/sub-${index}-${shotIndex}.png`,
+    })),
+  }));
+  const manyFile: FeedFile = { id: 501, name: "many-tracks.mkv", size: 1_000_000, screenshots: baseShots, attachments };
+  const manyRelease: FeedRelease = { ...releaseA, files: [manyFile], screenshots: baseShots, attachments };
+  const setup = await renderApp(
+    fakeClient({
+      listRecent: async () => [manyRelease],
+      release: async () => manyRelease,
+      file: async () => manyFile,
+    }),
+    { width: 120, height: 35, kittyKeyboard: true },
+  );
+  try {
+    await waitFor(setup, (value) => value.includes("many-tracks") || value.includes("SINGLE RELEASE") || value.includes("NEEDY"));
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("Source links"));
+    await press(setup, "s");
+    const gallery = await waitFor(setup, (value) => value.includes("Track 1/16") && value.includes("5 screenshots"));
+    expect(gallery).toContain("15 subtitle tracks");
+    await press(setup, "t");
+    await waitFor(setup, (value) => value.includes("Subtitle tracks") && value.includes("16 available"));
+    for (let index = 0; index < 10; index += 1) await press(setup, KeyCodes.ARROW_DOWN);
+    const menu = await waitFor(setup, (value) => value.includes("Rows 4-11/16") || value.includes("Rows"));
+    expect(menu).toContain("12.");
+    await press(setup, KeyCodes.RETURN);
+    await waitFor(setup, (value) => value.includes("Track 11/16"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("settings tab order moves focus between fields", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    await press(setup, ",");
+    const first = await waitFor(setup, (value) => value.includes("Settings") && value.includes("Palette"));
+    expect(first).toContain("› Palette");
+    await press(setup, KeyCodes.ARROW_DOWN);
+    const second = await waitFor(setup, (value) => value.includes("› Accent"));
+    expect(second).toContain("› Accent");
+    await press(setup, KeyCodes.TAB);
+    await waitFor(setup, (value) => value.includes("› Motion"));
+  } finally {
+    await close(setup);
+  }
+});
+
+test("hover highlights a row without taking the selection", async () => {
+  const setup = await renderApp(fakeClient(), { width: 120, height: 35, kittyKeyboard: true });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("Latest Releases") && value.includes("SINGLE RELEASE"));
+    const lines = frame.split("\n");
+    const row = lines.findIndex((line) => line.includes("SINGLE RELEASE") && !line.trimStart().startsWith("│"));
+    const x = lines[row].indexOf("SINGLE RELEASE") + 2;
+    const before = setup.captureSpans().lines[row].spans.find((span) => span.text.includes("SINGLE"))?.bg;
+    await act(async () => {
+      await setup.mockMouse.moveTo(x, row);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await setup.renderOnce();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await setup.renderOnce();
+    });
+    const after = setup.captureSpans().lines[row].spans.find((span) => span.text.includes("SINGLE"))?.bg;
+    expect(JSON.stringify(after)).not.toBe(JSON.stringify(before));
+    const current = setup.captureCharFrame();
+    const selected = current.split("\n").find((line) => line.includes("NEEDY GIRL") && line.trimStart().startsWith("›"));
+    expect(selected).toBeDefined();
+  } finally {
+    await close(setup);
+  }
+});
+
+test("episode updates handle specials without an episode number", async () => {
+  const items = [{ anidb_aid: 5, anidb_eid: 6, episode_number: null, series_title: "Movie Collection", latest_release: "2026-11-28T12:00:00Z", torrent_count: 1 }];
+  const setup = await renderApp(fakeClient({ episodeUpdates: async () => ({ items, total: 1 }) }), { width: 100, height: 30, kittyKeyboard: true });
+  try {
+    await waitFor(setup, (value) => value.includes("Latest Releases"));
+    await press(setup, "3");
+    const frame = await waitFor(setup, (value) => value.includes("Episode Updates") && value.includes("Movie Collection"));
+    expect(frame).toContain("1 release");
+    expect(frame).not.toContain("Enull");
+  } finally {
+    await close(setup);
+  }
+});
+
+test("startup loads a saved start screen without a preloaded config", async () => {
+  const setup = await renderApp(fakeClient(), { width: 100, height: 30, kittyKeyboard: true, startScreen: "series", skipInitialConfig: true });
+  try {
+    const frame = await waitFor(setup, (value) => value.includes("Series Updates") && value.includes("Romelia Senki"));
+    expect(frame).not.toContain("a quiet catalog");
+  } finally {
+    await close(setup);
+  }
 });

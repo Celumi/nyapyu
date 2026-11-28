@@ -77,6 +77,52 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value.toFixed(value >= 100 ? 0 : 1)} ${units[unit]}`;
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  tokyotosho: "TokyoTosho",
+  nyaa: "Nyaa",
+  anidex: "AniDex",
+  animebytes: "AnimeBytes",
+  anirena: "AniRena",
+  anitracker: "AniTracker",
+  neko: "NekoBT",
+  nekobt: "NekoBT",
+};
+
+export function sourceSiteLabel(value: string | null | undefined): string {
+  if (!value) return "";
+  const key = value.toLowerCase();
+  if (SOURCE_LABELS[key]) return SOURCE_LABELS[key];
+  return value.replace(/[-_]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  complete: "Complete",
+  completed: "Complete",
+  processing: "Processing",
+  waiting: "Waiting",
+  queued: "Queued",
+  canceled: "Canceled",
+  cancelled: "Canceled",
+  skipped: "Skipped",
+  failed: "Failed",
+  error: "Error",
+};
+
+/** The Feed status is an internal enum; only show a human label we can map. */
+export function releaseStatusLabel(status: string | null | undefined): string | null {
+  return status ? STATUS_LABELS[status.toLowerCase()] ?? null : null;
+}
+
+export function fileCountLabel(count: number | null | undefined): string {
+  if (!count || count < 1) return "";
+  return `${count} file${count === 1 ? "" : "s"}`;
+}
+
+export function releaseCountLabel(count: number | null | undefined): string {
+  const value = count ?? 0;
+  return `${value} release${value === 1 ? "" : "s"}`;
+}
+
 export function formatDate(unixSeconds: number | null | undefined): string {
   if (!unixSeconds) return "?";
   const date = new Date(unixSeconds * 1000);
@@ -137,41 +183,94 @@ export function subtitleLabel(info: SubtitleInfo | undefined, formatFallback = "
   if (!info) return formatFallback || "subtitle";
   const lang = info.language ?? info.language_code ?? "und";
   const bits = [lang];
-  if (info.forced) bits.push("forced");
-  if (info.name) bits.push(info.name);
   if (info.format) bits.push(info.format);
+  if (info.name && info.name !== lang) bits.push(info.name);
+  if (info.forced) bits.push("Forced");
+  else if (info.name && /signs/i.test(info.name)) bits.push("Signs");
+  if (info.default) bits.push("Default");
   if (info.tracknum !== undefined) bits.push(`track ${info.tracknum}`);
   return bits.join(" · ");
 }
 
 export interface ScreenshotTrack {
+  key: string;
   label: string;
   screenshots: Screenshot[];
+  subtitle: boolean;
 }
 
 /** Base frames plus the per-subtitle renders the Feed links under `attachments[].screenshots`. */
 export function screenshotTracks(file: FeedFile): ScreenshotTrack[] {
   const tracks: ScreenshotTrack[] = [];
   if (file.screenshots?.length) {
-    tracks.push({ label: "No subtitles", screenshots: file.screenshots });
+    tracks.push({ key: "base", label: "No subtitles", screenshots: file.screenshots, subtitle: false });
   }
   for (const attachment of file.attachments ?? []) {
     if (attachment.type !== "subtitle" || !attachment.screenshots?.length) continue;
     tracks.push({
+      key: `sub-${attachment.id}`,
       label: subtitleLabel(attachment.info, `subtitle ${attachment.id}`),
       screenshots: attachment.screenshots,
+      subtitle: true,
     });
   }
   return tracks;
 }
 
-export function subtitleAttachments(file: FeedFile): Attachment[] {
-  return (file.attachments ?? []).filter((attachment) => attachment.type === "subtitle");
+export interface MediaSummary {
+  /** Frames in the base track, or in the first track when the Feed can only render subtitles. */
+  shots: number;
+  /** Base track plus subtitle renditions. */
+  tracks: number;
+  subtitleTracks: number;
 }
 
-/** Attachments that have no rendered frames still need a visible download link. */
-export function subtitleLinks(file: FeedFile): Attachment[] {
-  return subtitleAttachments(file).filter((attachment) => !attachment.screenshots?.length);
+/** Counts variants as tracks, never as extra screenshots. */
+export function mediaSummary(file: FeedFile): MediaSummary {
+  const tracks = screenshotTracks(file);
+  const base = tracks.find((track) => !track.subtitle);
+  const subtitleTracks = tracks.filter((track) => track.subtitle).length;
+  return {
+    shots: base?.screenshots.length ?? tracks[0]?.screenshots.length ?? 0,
+    tracks: (base ? 1 : 0) + subtitleTracks,
+    subtitleTracks,
+  };
+}
+
+export interface ScreenshotSource {
+  preview: string;
+  original: string;
+  /** True only for Anime Tosho's documented /sframes/ paths. */
+  known: boolean;
+}
+
+/**
+ * The Feed may hand out the small /sframes/ JPEG as a screenshot URL.
+ * The public gallery uses that JPEG for previews and the same stem as a full PNG.
+ */
+export function screenshotSource(screenshot: Screenshot): ScreenshotSource {
+  let url: URL;
+  try {
+    url = new URL(screenshot.url);
+  } catch {
+    return { preview: screenshot.url, original: screenshot.url, known: false };
+  }
+  const path = url.pathname;
+  if (url.protocol !== "https:" || url.hostname !== "storage.animetosho.net" || !/^\/sframes\/[^/]+\.(?:jpe?g|png)$/i.test(path)) {
+    return { preview: screenshot.url, original: screenshot.url, known: false };
+  }
+  const stem = path.replace(/\.(?:jpe?g|png)$/i, "");
+  const subtitle = url.searchParams.get("s");
+  const preview = new URLSearchParams({ h: "96", w: "128", s: subtitle ?? "0" });
+  return {
+    preview: `${url.origin}${stem}.jpg?${preview}`,
+    original: `${url.origin}${stem}.png${subtitle ? `?s=${encodeURIComponent(subtitle)}` : ""}`,
+    known: true,
+  };
+}
+
+export function subtitleAttachments(file: FeedFile): Attachment[] {
+  return (file.attachments ?? []).filter((attachment) => attachment.type === "subtitle");
 }
 
 /**
@@ -235,10 +334,4 @@ export function nearestScreenshotIndex(shots: Screenshot[], seconds: number | nu
     }
   }
   return best;
-}
-
-export function firstLink(links: Record<string, string> | undefined): string | null {
-  if (!links) return null;
-  for (const value of Object.values(links)) if (value) return value;
-  return null;
 }

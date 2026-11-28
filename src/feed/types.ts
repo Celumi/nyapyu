@@ -118,7 +118,7 @@ export interface SeriesDetail {
 export interface EpisodeRow {
   anidb_aid: number;
   anidb_eid: number;
-  episode_number: number;
+  episode_number: number | null;
   series_title: string;
   latest_release?: string | null;
   torrent_count?: number;
@@ -127,7 +127,7 @@ export interface EpisodeRow {
 export interface EpisodeDetail {
   anidb_aid: number;
   anidb_eid: number;
-  episode_number: number;
+  episode_number: number | null;
   title?: string | null;
   airdate?: number | null;
   series?: {

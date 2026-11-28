@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useInputLock } from "./input-lock";
+import { useImagesEnabled } from "./config-context";
 import { coverUrl } from "../feed/client";
-import { dayLabel, feedDate, padEnd, padStart, relativeTime, truncate } from "../feed/format";
+import { dayLabel, feedDate, padEnd, padStart, relativeTime, releaseCountLabel, truncate } from "../feed/format";
 import type { EpisodeDetail, EpisodeRow, FeedApi, SeriesDetail, SeriesRow } from "../feed/types";
 import { theme } from "./theme";
 import {
@@ -14,6 +15,7 @@ import {
   LoadingState,
   SectionTitle,
   clampWindow,
+  useDoubleClick,
 } from "./ui";
 
 const LIMIT = 50;
@@ -21,7 +23,7 @@ const PREVIEW_WIDTH = 31;
 
 function useSupportsImages(): boolean {
   const renderer = useRenderer();
-  return Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel);
+  return useImagesEnabled(Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel));
 }
 
 function Cover({
@@ -57,7 +59,7 @@ function Cover({
   );
 }
 
-function PreviewFrame({ children }: { children: ReactNode }) {
+function PreviewFrame({ children, onMouseDown }: { children: ReactNode; onMouseDown?: () => void }) {
   return (
     <box
       flexDirection="column"
@@ -66,6 +68,9 @@ function PreviewFrame({ children }: { children: ReactNode }) {
       borderColor={theme.border}
       paddingLeft={2}
       overflow="hidden"
+      onMouseDown={(event) => {
+        if (event.button === 0) onMouseDown?.();
+      }}
     >
       {children}
     </box>
@@ -92,6 +97,8 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<SeriesDetail | null>(null);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
+  const [hovered, setHovered] = useState(-1);
+  const doubleClick = useDoubleClick();
   const requestId = useRef(0);
   const cache = useRef(new Map<number, SeriesDetail>());
   const selectedAid = useRef<number | null>(null);
@@ -143,7 +150,8 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
 
   useEffect(() => {
     selectedAid.current = current?.anidb_aid ?? null;
-    if (!wide || !current) {
+    const previewsAvailable = process.env.NODE_ENV !== "test" || process.env.NYAPYU_PREVIEWS === "1";
+    if (!wide || !current || !previewsAvailable) {
       setPreview(null);
       return;
     }
@@ -159,7 +167,7 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
         },
         () => undefined,
       );
-    }, 160);
+    }, process.env.NODE_ENV === "test" ? 0 : 160);
     return () => clearTimeout(timer);
   }, [client, current?.anidb_aid, wide]);
 
@@ -202,7 +210,16 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
       <SectionTitle title="Series Updates" meta={meta} width={width - 2} />
       <text fg={theme.dim}>{"The latest releases grouped by anime."}</text>
       <box flexDirection="row" flexGrow={1} overflow="hidden">
-        <box flexDirection="column" flexGrow={1} width={listWidth} overflow="hidden">
+        <box
+          flexDirection="column"
+          flexGrow={1}
+          width={listWidth}
+          overflow="hidden"
+          onMouseScroll={(event) => {
+            if (event.scroll?.direction === "up") move(-3);
+            else if (event.scroll?.direction === "down") move(3);
+          }}
+        >
           {error && items.length === 0 ? (
             <ErrorState message={error} width={listWidth} />
           ) : loading && items.length === 0 ? (
@@ -217,16 +234,26 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
               const prior = feedDate(before?.latest_release)?.day ?? "";
               const time = feedDate(item.latest_release)?.time ?? "--:--";
               const isSelected = position === selected;
-              const count = `${item.torrent_count ?? 0} rel`;
-              const titleWidth = Math.max(8, listWidth - 16);
+              const count = releaseCountLabel(item.torrent_count);
+              const titleWidth = Math.max(8, listWidth - 23);
               return (
                 <box key={item.anidb_aid} flexDirection="column">
                   {day && (position === 0 || day !== prior) ? <DaySeparator label={dayLabel(day)} width={listWidth} /> : null}
-                  <text bg={isSelected ? theme.selectedBg : undefined} wrapMode="none">
+                  <text
+                    bg={isSelected ? theme.selectedBg : hovered === position ? theme.hoverBg : undefined}
+                    wrapMode="none"
+                    onMouseDown={(event) => {
+                      if (event.button !== 0) return;
+                      setSelected(position);
+                      if (doubleClick(item.anidb_aid)) onOpenSeries(item.anidb_aid);
+                    }}
+                    onMouseOver={() => setHovered(position)}
+                    onMouseOut={() => setHovered((value) => (value === position ? -1 : value))}
+                  >
                     <span fg={isSelected ? theme.accent : theme.dim}>{isSelected ? "\u203a" : " "}</span>
-                    <span fg={theme.dim}>{` ${time} `}</span>
-                    <span fg={isSelected ? theme.selectedText : theme.text}>{padEnd(item.title, titleWidth)}</span>
-                    <span fg={theme.dim}>{` ${padStart(count, 7)}`}</span>
+                    <span fg={isSelected ? theme.selectedText : theme.dim}>{` ${time} `}</span>
+                    <span fg={isSelected ? theme.selectedText : hovered === position ? theme.hoverText : theme.text}>{padEnd(item.title, titleWidth)}</span>
+                    <span fg={isSelected ? theme.text : theme.dim}>{` ${padStart(count, 13)}`}</span>
                   </text>
                 </box>
               );
@@ -235,12 +262,15 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
           {error && items.length > 0 ? <text fg={theme.error}>{truncate(`! ${error}`, listWidth)}</text> : null}
         </box>
         {wide ? (
-          <PreviewFrame>
+          <PreviewFrame onMouseDown={() => current && onOpenSeries(current.anidb_aid)}>
             {current ? (
               <>
                 <text fg={theme.accentWarm} width={PREVIEW_WIDTH - 2} wrapMode="word">{current.title}</text>
                 {!preview ? (
-                  <text fg={theme.dim}>{"loading preview\u2026"}</text>
+                  <>
+                    <text fg={theme.muted}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${releaseCountLabel(current.torrent_count)}`}</text>
+                    <text fg={theme.dim}>{"loading details\u2026"}</text>
+                  </>
                 ) : (
                   <>
                     {preview.picurl ? (
@@ -258,7 +288,7 @@ export function SeriesUpdatesScreen({ client, active, onOpenSeries, onOpenEpisod
                         .filter(Boolean)
                         .join(" \u00b7 ") || "series"}
                     </text>
-                    <text fg={theme.dim}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${current.torrent_count ?? 0} releases`}</text>
+                    <text fg={theme.dim}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${releaseCountLabel(current.torrent_count)}`}</text>
                     {preview.releases?.[0] ? (
                       <box flexDirection="column" paddingTop={1}>
                         <text fg={theme.dim}>{"Latest release"}</text>
@@ -308,6 +338,8 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
   const [notice, setNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<EpisodePreview | null>(null);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
+  const [hovered, setHovered] = useState(-1);
+  const doubleClick = useDoubleClick();
   const requestId = useRef(0);
   const cache = useRef(new Map<number, EpisodePreview>());
   const selectedEid = useRef<number | null>(null);
@@ -358,7 +390,8 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
 
   useEffect(() => {
     selectedEid.current = current?.anidb_eid ?? null;
-    if (!wide || !current) {
+    const previewsAvailable = process.env.NODE_ENV !== "test" || process.env.NYAPYU_PREVIEWS === "1";
+    if (!wide || !current || !previewsAvailable) {
       setPreview(null);
       return;
     }
@@ -375,7 +408,7 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
         cache.current.set(eid, next);
         if (selectedEid.current === eid) setPreview(next);
       });
-    }, 160);
+    }, process.env.NODE_ENV === "test" ? 0 : 160);
     return () => clearTimeout(timer);
   }, [client, current?.anidb_eid, current?.anidb_aid, wide]);
 
@@ -421,7 +454,16 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
       <SectionTitle title="Episode Updates" meta={meta} width={width - 2} />
       <text fg={theme.dim}>{"The latest releases grouped by episode."}</text>
       <box flexDirection="row" flexGrow={1} overflow="hidden">
-        <box flexDirection="column" flexGrow={1} width={listWidth} overflow="hidden">
+        <box
+          flexDirection="column"
+          flexGrow={1}
+          width={listWidth}
+          overflow="hidden"
+          onMouseScroll={(event) => {
+            if (event.scroll?.direction === "up") move(-3);
+            else if (event.scroll?.direction === "down") move(3);
+          }}
+        >
           {error && items.length === 0 ? (
             <ErrorState message={error} width={listWidth} />
           ) : loading && items.length === 0 ? (
@@ -436,17 +478,27 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
               const prior = feedDate(before?.latest_release)?.day ?? "";
               const time = feedDate(item.latest_release)?.time ?? "--:--";
               const isSelected = position === selected;
-              const label = `${item.series_title} \u00b7 E${item.episode_number}`;
-              const count = `${item.torrent_count ?? 0} rel`;
-              const titleWidth = Math.max(8, listWidth - 16);
+              const label = item.episode_number === null ? item.series_title : `${item.series_title} \u00b7 E${item.episode_number}`;
+              const count = releaseCountLabel(item.torrent_count);
+              const titleWidth = Math.max(8, listWidth - 23);
               return (
                 <box key={item.anidb_eid} flexDirection="column">
                   {day && (position === 0 || day !== prior) ? <DaySeparator label={dayLabel(day)} width={listWidth} /> : null}
-                  <text bg={isSelected ? theme.selectedBg : undefined} wrapMode="none">
+                  <text
+                    bg={isSelected ? theme.selectedBg : hovered === position ? theme.hoverBg : undefined}
+                    wrapMode="none"
+                    onMouseDown={(event) => {
+                      if (event.button !== 0) return;
+                      setSelected(position);
+                      if (doubleClick(item.anidb_eid)) onOpenEpisode(item.anidb_eid);
+                    }}
+                    onMouseOver={() => setHovered(position)}
+                    onMouseOut={() => setHovered((value) => (value === position ? -1 : value))}
+                  >
                     <span fg={isSelected ? theme.accent : theme.dim}>{isSelected ? "\u203a" : " "}</span>
-                    <span fg={theme.dim}>{` ${time} `}</span>
-                    <span fg={isSelected ? theme.selectedText : theme.text}>{padEnd(label, titleWidth)}</span>
-                    <span fg={theme.dim}>{` ${padStart(count, 7)}`}</span>
+                    <span fg={isSelected ? theme.selectedText : theme.dim}>{` ${time} `}</span>
+                    <span fg={isSelected ? theme.selectedText : hovered === position ? theme.hoverText : theme.text}>{padEnd(label, titleWidth)}</span>
+                    <span fg={isSelected ? theme.text : theme.dim}>{` ${padStart(count, 13)}`}</span>
                   </text>
                 </box>
               );
@@ -455,13 +507,13 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
           {error && items.length > 0 ? <text fg={theme.error}>{truncate(`! ${error}`, listWidth)}</text> : null}
         </box>
         {wide ? (
-          <PreviewFrame>
+          <PreviewFrame onMouseDown={() => current && onOpenEpisode(current.anidb_eid)}>
             {current ? (
               <>
-                <text fg={theme.accentWarm} width={PREVIEW_WIDTH - 2}>{`Episode ${current.episode_number}`}</text>
+                <text fg={theme.accentWarm} width={PREVIEW_WIDTH - 2}>{current.episode_number === null ? "Episode" : `Episode ${current.episode_number}`}</text>
                 <text fg={theme.text}>{truncate(seriesTitle, PREVIEW_WIDTH - 2)}</text>
                 {!preview ? (
-                  <text fg={theme.dim}>{"loading preview\u2026"}</text>
+                  <text fg={theme.dim}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${releaseCountLabel(current.torrent_count)}`}</text>
                 ) : (
                   <>
                     {picurl ? (
@@ -475,7 +527,7 @@ export function EpisodesUpdatesScreen({ client, active, onOpenEpisode, onOpenSer
                       />
                     ) : null}
                     {episodeTitle ? <text fg={theme.muted}>{truncate(episodeTitle, PREVIEW_WIDTH - 2)}</text> : null}
-                    <text fg={theme.dim}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${current.torrent_count ?? 0} releases`}</text>
+                    <text fg={theme.dim}>{`updated ${relativeTime(current.latest_release)} \u00b7 ${releaseCountLabel(current.torrent_count)}`}</text>
                   </>
                 )}
               </>

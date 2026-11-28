@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { useInputLock } from "./input-lock";
+import { useImagesEnabled } from "./config-context";
 import { coverUrl } from "../feed/client";
 import { formatBytes, padEnd, padStart, truncate } from "../feed/format";
 import type { FeedApi, SeriesDetail } from "../feed/types";
 import { theme } from "./theme";
-import { EmptyState, ErrorState, Footer, LoadingState, SectionTitle, clampWindow } from "./ui";
+import { EmptyState, ErrorState, Footer, LoadingState, SectionTitle, clampWindow, useDoubleClick } from "./ui";
 
 export interface SeriesScreenProps {
   client: FeedApi;
@@ -30,6 +31,8 @@ export function SeriesScreen({ client, aid, active, onOpenRelease, onOpenEpisode
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [hovered, setHovered] = useState(-1);
+  const doubleClick = useDoubleClick();
   const preserveSelection = useRef(false);
 
   useEffect(() => {
@@ -66,7 +69,7 @@ export function SeriesScreen({ client, aid, active, onOpenRelease, onOpenEpisode
   const listWidth = Math.max(24, width - 2 - (wide ? COVER_WIDTH + 2 : 0));
   const visibleRows = Math.max(4, height - 10);
   const windowStart = clampWindow(selected, releases.length, visibleRows);
-  const supportsImages = Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel);
+  const supportsImages = useImagesEnabled(Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel));
   const showCover = wide && data?.picurl && supportsImages && !coverFailed;
   const eid = current?.series?.anidb_eid;
   const episodes = [...new Set(releases.map((release) => release.series?.episode_number).filter((number): number is number => typeof number === "number"))];
@@ -139,7 +142,16 @@ export function SeriesScreen({ client, aid, active, onOpenRelease, onOpenEpisode
         <LoadingState label="Loading series" />
       ) : data ? (
         <box flexDirection="row" flexGrow={1} overflow="hidden">
-          <box flexDirection="column" flexGrow={1} width={listWidth} overflow="hidden">
+          <box
+            flexDirection="column"
+            flexGrow={1}
+            width={listWidth}
+            overflow="hidden"
+            onMouseScroll={(event) => {
+              if (event.scroll?.direction === "up") move(-3);
+              else if (event.scroll?.direction === "down") move(3);
+            }}
+          >
             <SectionTitle title="Releases" meta={total !== undefined ? `${total} total` : ""} width={listWidth} />
             {releases.length === 0 ? (
               <EmptyState message="No releases for this series." />
@@ -153,10 +165,21 @@ export function SeriesScreen({ client, aid, active, onOpenRelease, onOpenEpisode
                 const swarm = `\u2191${release.seeders ?? 0} \u2193${release.leechers ?? 0}`;
                 const titleWidth = Math.max(12, listWidth - 27);
                 return (
-                  <text key={`${release.id}-${position}`} bg={isSelected ? theme.selectedBg : undefined} wrapMode="none">
+                  <text
+                    key={`${release.id}-${position}`}
+                    bg={isSelected ? theme.selectedBg : hovered === position ? theme.hoverBg : undefined}
+                    wrapMode="none"
+                    onMouseDown={(event) => {
+                      if (event.button !== 0) return;
+                      setSelected(position);
+                      if (doubleClick(release.id)) onOpenRelease(release.id);
+                    }}
+                    onMouseOver={() => setHovered(position)}
+                    onMouseOut={() => setHovered((value) => (value === position ? -1 : value))}
+                  >
                     <span fg={isSelected ? theme.accent : theme.dim}>{isSelected ? "\u203a" : " "}</span>
                     <span fg={theme.accentSoft}>{` ${prefix} `}</span>
-                    <span fg={isSelected ? theme.selectedText : theme.text}>{padEnd(release.title, titleWidth)}</span>
+                    <span fg={isSelected ? theme.selectedText : hovered === position ? theme.hoverText : theme.text}>{padEnd(release.title, titleWidth)}</span>
                     <span fg={isSelected ? theme.text : theme.muted}>{` ${padStart(size, 8)} `}</span>
                     <span fg={(release.seeders ?? 0) > 0 ? theme.success : theme.dim}>{padEnd(swarm, 10)}</span>
                   </text>

@@ -2,17 +2,21 @@ import { expect, test } from "bun:test";
 import {
   displayWidth,
   feedDate,
+  fileCountLabel,
   fileMedia,
   formatAge,
   formatBytes,
   formatTimecode,
+  mediaSummary,
   nearestScreenshotIndex,
   padEnd,
+  releaseStatusLabel,
+  screenshotSource,
+  sourceSiteLabel,
   screenshotTracks,
   screenshotTime,
   subtitleAttachments,
   subtitleLabel,
-  subtitleLinks,
   truncate,
   truncateStart,
 } from "../src/feed/format";
@@ -55,7 +59,7 @@ const baseFile: FeedFile = {
 
 test("screenshot tracks put base frames first and only subtitle attachments with frames", () => {
   const tracks = screenshotTracks(baseFile);
-  expect(tracks.map((track) => track.label)).toEqual(["No subtitles", "English · English subs · ASS · track 2"]);
+  expect(tracks.map((track) => track.label)).toEqual(["No subtitles", "English · ASS · English subs · track 2"]);
   expect(tracks[1].label).toContain("English");
   expect(tracks[1].screenshots[0].url).toBe("https://example.test/eng.png");
 });
@@ -66,7 +70,7 @@ test("screenshot tracks are empty when the feed has no frames", () => {
 });
 
 test("subtitle labels fall back to language codes and forced flags", () => {
-  expect(subtitleLabel({ language_code: "jpn", forced: true, format: "SRT" })).toBe("jpn · forced · SRT");
+  expect(subtitleLabel({ language_code: "jpn", forced: true, format: "SRT" })).toBe("jpn · SRT · Forced");
   expect(subtitleLabel(undefined)).toBe("subtitle");
 });
 
@@ -127,6 +131,60 @@ test("track switching finds the nearest timecode and keeps frame-less subtitle l
     ],
   };
   expect(subtitleAttachments(file)).toHaveLength(2);
-  expect(subtitleLinks(file).map((entry) => entry.id)).toEqual([8]);
   expect(feedDate("not-a-date")).toBeNull();
+});
+
+test("screenshot counts variants as tracks and never sums subtitle renders", () => {
+  const file: FeedFile = {
+    id: 1,
+    name: "episode.mkv",
+    size: 1,
+    screenshots: Array.from({ length: 5 }, (_, index) => ({
+      id: 100 + index,
+      title: `Screenshot at 00:0${index}:00`,
+      url: `https://storage.animetosho.net/sframes/abc_${index + 1}.jpg?h=72`,
+    })),
+    attachments: Array.from({ length: 15 }, (_, index) => ({
+      id: 200 + index,
+      type: "subtitle" as const,
+      url: `https://example.test/sub-${index}.ass.xz`,
+      size: null,
+      info: { language: "English", format: "ASS" },
+      screenshots: Array.from({ length: 5 }, (_, shot) => ({
+        id: 300 + index * 10 + shot,
+        title: `Screenshot at 00:0${shot}:00`,
+        url: `https://storage.animetosho.net/sframes/abc_${shot + 1}.png?s=${index + 3}`,
+      })),
+    })),
+  };
+  expect(mediaSummary(file)).toEqual({ shots: 5, tracks: 16, subtitleTracks: 15 });
+});
+
+test("known sframe thumbnails get a separate full PNG original", () => {
+  const base = screenshotSource({ id: 1, title: "Screenshot at 00:03:59", url: "https://storage.animetosho.net/sframes/00161e29_1.jpg?h=72" });
+  expect(base.known).toBe(true);
+  expect(base.preview).toBe("https://storage.animetosho.net/sframes/00161e29_1.jpg?h=96&w=128&s=0");
+  expect(base.original).toBe("https://storage.animetosho.net/sframes/00161e29_1.png");
+  const subtitle = screenshotSource({ id: 2, title: "Screenshot at 00:03:59", url: "https://storage.animetosho.net/sframes/00161e29_1.png?s=3" });
+  expect(subtitle.preview).toBe("https://storage.animetosho.net/sframes/00161e29_1.jpg?h=96&w=128&s=3");
+  expect(subtitle.original).toBe("https://storage.animetosho.net/sframes/00161e29_1.png?s=3");
+  const unknown = screenshotSource({ id: 3, title: "Screenshot", url: "https://img.test/thumb.jpg?h=72" });
+  expect(unknown).toEqual({ preview: "https://img.test/thumb.jpg?h=72", original: "https://img.test/thumb.jpg?h=72", known: false });
+});
+
+test("release status and file counts use human labels", () => {
+  expect(releaseStatusLabel("complete")).toBe("Complete");
+  expect(releaseStatusLabel("processing")).toBe("Processing");
+  expect(releaseStatusLabel("skipped")).toBe("Skipped");
+  expect(releaseStatusLabel("mystery")).toBeNull();
+  expect(fileCountLabel(12)).toBe("12 files");
+  expect(fileCountLabel(1)).toBe("1 file");
+  expect(fileCountLabel(0)).toBe("");
+});
+
+test("source sites use human names", () => {
+  expect(sourceSiteLabel("tokyotosho")).toBe("TokyoTosho");
+  expect(sourceSiteLabel("nyaa")).toBe("Nyaa");
+  expect(sourceSiteLabel("some_source")).toBe("Some Source");
+  expect(sourceSiteLabel(undefined)).toBe("");
 });

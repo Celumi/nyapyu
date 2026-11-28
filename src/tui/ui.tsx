@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { truncateStart } from "../feed/format";
-import { theme } from "./theme";
+import { readableOn, reducedMotion, theme } from "./theme";
 
 export type Tab = "browse" | "series" | "episodes";
 
@@ -13,15 +13,8 @@ const WORDMARK = [
   " \u2588\u2588\u2551 \u255a\u2588\u2588\u2588\u2588\u2551   \u2588\u2588\u2551   \u2588\u2588\u2551  \u2588\u2588\u2551\u2588\u2588\u2551        \u2588\u2588\u2551   \u255a\u2588\u2588\u2588\u2588\u2588\u2588\u2554\u255d",
   " \u255a\u2550\u255d  \u255a\u2550\u2550\u2550\u255d   \u255a\u2550\u255d   \u255a\u2550\u255d  \u255a\u2550\u255d\u255a\u2550\u255d        \u255a\u2550\u255d    \u255a\u2550\u2550\u2550\u2550\u2550\u255d ",
 ];
-const MARK_COLORS = ["#f4ecff", "#ddc8ff", "#c9a7ff", "#b48eea", "#9d76d6", "#8963bd"];
 
-export function reducedMotion(): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.env.NYAPYU_REDUCED_MOTION === "1" ||
-    process.env.NO_MOTION === "1"
-  );
-}
+export { reducedMotion };
 
 export function useSpinner(active: boolean): string {
   const [tick, setTick] = useState(0);
@@ -30,7 +23,13 @@ export function useSpinner(active: boolean): string {
       setTick(0);
       return;
     }
-    const timer = setInterval(() => setTick((value) => value + 1), 110);
+    const timer = setInterval(() => {
+      if (reducedMotion()) {
+        clearInterval(timer);
+        return;
+      }
+      setTick((value) => value + 1);
+    }, 110);
     return () => clearInterval(timer);
   }, [active]);
   return reducedMotion() ? "\u00b7" : GLYPHS[tick % GLYPHS.length];
@@ -38,15 +37,11 @@ export function useSpinner(active: boolean): string {
 
 export function Spinner({ label }: { label: string }) {
   const glyph = useSpinner(true);
-  return (
-    <text fg={theme.accentSoft}>
-      {`${glyph} ${label}`}
-    </text>
-  );
+  return <text fg={theme.accentSoft}>{`${glyph} ${label}`}</text>;
 }
 
-export function Wordmark({ width, height }: { width: number; height: number }) {
-  const large = width >= 76 && height >= 29;
+export function Wordmark({ width, height, forceLarge = false }: { width: number; height: number; forceLarge?: boolean }) {
+  const large = width >= 76 && (forceLarge || height >= 29);
   if (!large) {
     return (
       <text>
@@ -58,7 +53,7 @@ export function Wordmark({ width, height }: { width: number; height: number }) {
   return (
     <box flexDirection="column">
       {WORDMARK.map((line, index) => (
-        <text key={line} fg={MARK_COLORS[index]}>
+        <text key={line} fg={theme.mark[index] ?? theme.accent}>
           {line}
         </text>
       ))}
@@ -75,11 +70,45 @@ export function CompactMark() {
   );
 }
 
-const TABS: Array<{ key: Tab; label: string; number: string }> = [
-  { key: "browse", label: "Browse", number: "1" },
-  { key: "series", label: "Series", number: "2" },
-  { key: "episodes", label: "Episodes", number: "3" },
+const TABS: Array<{ key: Tab; label: string }> = [
+  { key: "browse", label: "Browse" },
+  { key: "series", label: "Series" },
+  { key: "episodes", label: "Episodes" },
 ];
+
+function HeaderTab({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const [hover, setHover] = useState(false);
+  return (
+    <box
+      onMouseDown={(event) => {
+        if (event.button === 0) onPress();
+      }}
+      onMouseOver={() => setHover(true)}
+      onMouseOut={() => setHover(false)}
+      backgroundColor={active ? theme.accent : hover ? theme.hoverBg : undefined}
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      <text fg={active ? readableOn(theme.accent) : hover ? theme.hoverText : theme.muted}>{label}</text>
+    </box>
+  );
+}
+
+function HeaderLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const [hover, setHover] = useState(false);
+  return (
+    <box
+      onMouseDown={(event) => {
+        if (event.button === 0) onPress();
+      }}
+      onMouseOver={() => setHover(true)}
+      onMouseOut={() => setHover(false)}
+      backgroundColor={hover ? theme.hoverBg : undefined}
+    >
+      <text fg={hover ? theme.hoverText : theme.dim}>{label}</text>
+    </box>
+  );
+}
 
 export function AppHeader({
   tab,
@@ -88,6 +117,10 @@ export function AppHeader({
   draft,
   narrow,
   width,
+  onTab,
+  onSearch,
+  onSettings,
+  onHelp,
 }: {
   tab: Tab;
   query: string;
@@ -95,27 +128,40 @@ export function AppHeader({
   draft: string;
   narrow: boolean;
   width: number;
+  onTab: (tab: Tab) => void;
+  onSearch: () => void;
+  onSettings: () => void;
+  onHelp: () => void;
 }) {
   return (
     <box flexDirection="column">
-      <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1}>
-        <CompactMark />
-        <text>
-          {TABS.map((entry, index) => (
-            <span key={entry.key}>
-              {index > 0 ? <span fg={theme.dim}>{"  "}</span> : null}
-              <span fg={entry.key === tab ? "#1a1424" : theme.muted} bg={entry.key === tab ? theme.accent : undefined}>
-                {entry.key === tab ? ` ${entry.label} ` : ` ${entry.label} `}
-              </span>
-            </span>
+      <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} alignItems="center">
+        <HeaderLink label="NYAPYU" onPress={() => onTab("browse")} />
+        <box flexDirection="row">
+          {TABS.map((entry) => (
+            <HeaderTab key={entry.key} label={entry.label} active={entry.key === tab} onPress={() => onTab(entry.key)} />
           ))}
-        </text>
-        <text fg={theme.dim}>{narrow ? "? keys" : "? keys  \u00b7  q quit"}</text>
+        </box>
+        <box flexDirection="row">
+          {!narrow ? <HeaderLink label="? keys" onPress={onHelp} /> : null}
+          <text fg={theme.dim}>{"  ·  "}</text>
+          <HeaderLink label=", settings" onPress={onSettings} />
+        </box>
       </box>
-      <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+      <box
+        flexDirection="row"
+        paddingLeft={1}
+        paddingRight={1}
+        backgroundColor={searching ? theme.selectedBg : undefined}
+        onMouseDown={(event) => {
+          if (event.button === 0 && !searching) onSearch();
+        }}
+      >
         <text fg={searching ? theme.accent : theme.dim}>{"/ "}</text>
-        <text fg={searching ? theme.text : query ? theme.text : theme.dim} bg={searching ? theme.selectedBg : undefined} wrapMode="none">
-          {searching ? `${truncateStart(draft, Math.max(4, width - 5))}\u258f` : truncateStart(query || "Search releases, titles, episode numbers", Math.max(4, width - 3))}
+        <text fg={searching ? theme.text : query ? theme.text : theme.dim} wrapMode="none">
+          {searching
+            ? `${truncateStart(draft, Math.max(4, width - 5))}\u258f`
+            : truncateStart(query || "Search releases, titles, episode numbers", Math.max(4, width - 3))}
         </text>
       </box>
       <text fg={theme.border}>{"\u2500".repeat(Math.max(0, width))}</text>
@@ -193,4 +239,51 @@ export function LoadingState({ label }: { label: string }) {
 export function clampWindow(selected: number, count: number, rows: number): number {
   const size = Math.max(1, Math.min(rows, count));
   return Math.max(0, Math.min(selected - Math.floor(size / 2), count - size));
+}
+
+/** Returns true when the same row was pressed again within the double-click window. */
+export function useDoubleClick(): (key: string | number) => boolean {
+  const last = useRef<{ key: string | number; time: number } | null>(null);
+  return (key) => {
+    const now = Date.now();
+    if (last.current?.key === key && now - last.current.time < 450) {
+      last.current = null;
+      return true;
+    }
+    last.current = { key, time: now };
+    return false;
+  };
+}
+
+export function ActionButton({
+  label,
+  hint,
+  onPress,
+  active = false,
+  disabled = false,
+}: {
+  label: string;
+  hint?: string;
+  onPress: () => void;
+  active?: boolean;
+  disabled?: boolean;
+}) {
+  const [hover, setHover] = useState(false);
+  return (
+    <box
+      onMouseDown={(event) => {
+        if (event.button === 0 && !disabled) onPress();
+      }}
+      onMouseOver={() => setHover(true)}
+      onMouseOut={() => setHover(false)}
+      backgroundColor={disabled ? undefined : active ? theme.selectedBg : hover ? theme.hoverBg : undefined}
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      <text fg={disabled ? theme.dim : active ? theme.accent : hover ? theme.hoverText : theme.muted}>
+        {label}
+        {hint ? <span fg={theme.dim}>{`  ${hint}`}</span> : null}
+      </text>
+    </box>
+  );
 }
