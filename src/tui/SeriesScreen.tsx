@@ -1,148 +1,212 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
+import { useInputLock } from "./input-lock";
 import { coverUrl } from "../feed/client";
-import { formatBytes, truncate } from "../feed/format";
+import { formatBytes, padEnd, padStart, truncate } from "../feed/format";
 import type { FeedApi, SeriesDetail } from "../feed/types";
 import { theme } from "./theme";
+import { EmptyState, ErrorState, Footer, LoadingState, SectionTitle, clampWindow } from "./ui";
 
 export interface SeriesScreenProps {
   client: FeedApi;
   aid: number;
-  onBack: () => void;
+  active: boolean;
   onOpenRelease: (id: number) => void;
   onOpenEpisode: (eid: number) => void;
-  onQuit: () => void;
 }
 
-export function SeriesScreen({ client, aid, onBack, onOpenRelease, onOpenEpisode, onQuit }: SeriesScreenProps) {
+const LIMIT = 50;
+const COVER_WIDTH = 24;
+
+export function SeriesScreen({ client, aid, active, onOpenRelease, onOpenEpisode }: SeriesScreenProps) {
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
+  const inputLock = useInputLock();
   const [data, setData] = useState<SeriesDetail | null>(null);
-  const [selected, setSelected] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [imageOverride, setImageOverride] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const preserveSelection = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setData(null);
-    setSelected(0);
-    client
-      .series(aid, offset)
-      .then((detail) => {
+    setNotice(null);
+    client.series(aid, offset).then(
+      (detail) => {
         if (cancelled) return;
         setData(detail);
+        setSelected((value) => (preserveSelection.current ? Math.min(value, Math.max(0, (detail.releases?.length ?? 0) - 1)) : 0));
+        preserveSelection.current = false;
         setLoading(false);
-      })
-      .catch((cause) => {
+      },
+      (cause: unknown) => {
         if (cancelled) return;
         setError(cause instanceof Error ? cause.message : String(cause));
+        preserveSelection.current = false;
         setLoading(false);
-      });
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [aid, client, offset, reloadKey]);
+  }, [client, aid, offset, reloadKey]);
 
-  const supportsImages = Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel);
-  const showImage = imageOverride ?? supportsImages;
   const releases = data?.releases ?? [];
   const total = data?.release_total;
-  const canNextPage = total === undefined || offset + 50 < total;
+  const current = releases[Math.min(selected, releases.length - 1)];
+  const canNext = total === undefined ? releases.length === LIMIT : offset + LIMIT < total;
+  const canPrev = offset > 0;
+  const wide = width >= 96;
+  const listWidth = Math.max(24, width - 2 - (wide ? COVER_WIDTH + 2 : 0));
+  const visibleRows = Math.max(4, height - 10);
+  const windowStart = clampWindow(selected, releases.length, visibleRows);
+  const supportsImages = Boolean(renderer.capabilities?.kitty_graphics || renderer.capabilities?.sixel);
+  const showCover = wide && data?.picurl && supportsImages && !coverFailed;
+  const eid = current?.series?.anidb_eid;
+  const episodes = [...new Set(releases.map((release) => release.series?.episode_number).filter((number): number is number => typeof number === "number"))];
 
   function move(delta: number) {
     if (releases.length === 0) return;
-    setSelected((current) => Math.max(0, Math.min(releases.length - 1, current + delta)));
+    setSelected((value) => Math.max(0, Math.min(releases.length - 1, value + delta)));
+  }
+
+  function page(delta: number) {
+    if (delta > 0 && !canNext) return;
+    if (delta < 0 && !canPrev) return;
+    setOffset((value) => Math.max(0, value + delta * LIMIT));
   }
 
   useKeyboard((event) => {
-    if (event.name === "up" || event.name === "k") move(-1);
-    else if (event.name === "down" || event.name === "j") move(1);
-    else if (event.name === "return" && releases[selected]) onOpenRelease(releases[selected].id);
-    else if (event.name === "e") {
-      const eid = releases[selected]?.series?.anidb_eid;
-      if (eid) onOpenEpisode(eid);
-    } else if (event.name === "i") {
-      setImageOverride(!showImage);
-    } else if (event.name === "n" && canNextPage) {
-      setOffset((current) => current + 50);
-    } else if (event.name === "p" && offset > 0) {
-      setOffset((current) => Math.max(0, current - 50));
-    } else if (event.name === "r") {
-      setReloadKey((count) => count + 1);
-    } else if (event.name === "escape") onBack();
-    else if (event.name === "q") onQuit();
+    if (!active || inputLock.current) return;
+    const name = event.name;
+    if (name === "up" || name === "k") move(-1);
+    else if (name === "down" || name === "j") move(1);
+    else if (name === "pageup") move(-visibleRows);
+    else if (name === "pagedown") move(visibleRows);
+    else if (name === "return" || name === "enter") {
+      if (current) onOpenRelease(current.id);
+    } else if (name === "e" && eid) {
+      onOpenEpisode(eid);
+    } else if (name === "n") page(1);
+    else if (name === "p") page(-1);
+    else if (name === "r") {
+      preserveSelection.current = true;
+      setReloadKey((value) => value + 1);
+    }
   });
 
-  const contentWidth = Math.max(20, width - 4);
-  const coverWidth = Math.min(30, Math.max(16, Math.floor(width / 3)));
-  const visibleRows = Math.max(3, height - 18);
-  const windowStart = Math.max(0, Math.min(selected - Math.floor(visibleRows / 2), releases.length - visibleRows));
-  const visible = releases.slice(windowStart, windowStart + visibleRows);
-  const picurl = data?.picurl;
+  const rows = releases.slice(windowStart, windowStart + visibleRows);
+  const meta = data
+    ? [
+        data.year ? String(data.year) : null,
+        data.episode_count ? `${data.episode_count} episodes` : null,
+        total === undefined ? `${releases.length} releases` : `${offset + 1}-${offset + releases.length} of ${total} releases`,
+      ]
+        .filter(Boolean)
+        .join("  \u00b7  ")
+    : "";
+  const hints = [
+    { key: "\u2191\u2193", label: "move" },
+    { key: "enter", label: "release" },
+    ...(eid ? [{ key: "e", label: "episode" }] : []),
+    ...(canNext || canPrev ? [{ key: "n/p", label: "page" }] : []),
+    { key: "r", label: "reload" },
+    { key: "esc", label: "back" },
+    { key: "?", label: "keys" },
+  ];
+  const status = loading ? "loading" : error ? "error" : notice ?? (data ? `${releases.length} shown` : "");
 
   return (
-    <box flexDirection="column" paddingLeft={1} paddingRight={1} flexGrow={1}>
-      <text fg={theme.accent}>{"Series"}</text>
-      <text fg={theme.text}>{data ? truncate(data.title, contentWidth) : loading ? "Loading…" : "Series"}</text>
-      {data ? (
-        <text fg={theme.muted}>
-          {[
-            data.year ? `${data.year}` : null,
-            data.episode_count ? `${data.episode_count} episodes` : null,
-            total !== undefined ? `${offset + 1}-${offset + releases.length} of ${total} releases` : `${releases.length} releases`,
-            `aid ${data.anidb_aid}`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+    <box flexDirection="column" height="100%" width="100%" paddingLeft={1} paddingRight={1}>
+      <text fg={theme.accentWarm} wrapMode="word">
+        {data?.title ?? (loading ? "Series" : `Series #${aid}`)}
+      </text>
+      <text fg={theme.muted}>{truncate(meta, width - 2)}</text>
+      {episodes.length ? (
+        <text fg={theme.dim}>
+          {truncate(`Episodes  ${episodes.map((number) => `E${String(number).padStart(2, "0")}`).join("  ")}`, width - 2)}
         </text>
       ) : null}
-
-      <box flexDirection="row" gap={2} paddingTop={1}>
-        <box flexDirection="column" flexGrow={1}>
-          <text fg={theme.muted}>Releases</text>
-          {error ? (
-            <text fg={theme.error}>{truncate(error, Math.max(20, contentWidth - coverWidth - 4))}</text>
-          ) : releases.length === 0 && !loading ? (
-            <text fg={theme.muted}>No releases for this series.</text>
-          ) : (
-            visible.map((release, index) => {
-              const position = windowStart + index;
-              const active = position === selected;
-              const episode = release.series?.episode_number;
-              const prefix = episode ? `E${String(episode).padStart(2, "0")} ` : "";
-              const meta = `${formatBytes(release.size_bytes)} · ↑${release.seeders ?? 0} ↓${release.leechers ?? 0}`;
-              const nameWidth = Math.max(10, contentWidth - coverWidth - meta.length - prefix.length - 4);
-              return (
-                <text key={`${release.id}-${position}`} fg={active ? theme.text : theme.muted} bg={active ? theme.selectedBg : undefined}>
-                  {`${active ? "›" : " "} ${prefix}${truncate(release.title, nameWidth).padEnd(nameWidth)} ${meta}`}
-                </text>
-              );
-            })
-          )}
-        </box>
-        {picurl ? (
-          <box flexDirection="column" width={coverWidth}>
-            <text fg={theme.muted}>Cover</text>
-            {showImage ? (
-              <image source={coverUrl(picurl)} fit="cover" width={coverWidth} height={16} onError={() => setImageOverride(false)} />
+      {error && !data ? (
+        <ErrorState message={error} width={width - 2} />
+      ) : loading && !data ? (
+        <LoadingState label="Loading series" />
+      ) : data ? (
+        <box flexDirection="row" flexGrow={1} overflow="hidden">
+          <box flexDirection="column" flexGrow={1} width={listWidth} overflow="hidden">
+            <SectionTitle title="Releases" meta={total !== undefined ? `${total} total` : ""} width={listWidth} />
+            {releases.length === 0 ? (
+              <EmptyState message="No releases for this series." />
             ) : (
-              <text fg={theme.link}>
-                <a href={coverUrl(picurl)}>{truncate(coverUrl(picurl), coverWidth)}</a>
-              </text>
+              rows.map((release, index) => {
+                const position = windowStart + index;
+                const isSelected = position === selected;
+                const episode = release.series?.episode_number;
+                const prefix = episode ? `E${String(episode).padStart(2, "0")}` : "  ";
+                const size = formatBytes(release.size_bytes);
+                const swarm = `\u2191${release.seeders ?? 0} \u2193${release.leechers ?? 0}`;
+                const titleWidth = Math.max(12, listWidth - 27);
+                return (
+                  <text key={`${release.id}-${position}`} bg={isSelected ? theme.selectedBg : undefined} wrapMode="none">
+                    <span fg={isSelected ? theme.accent : theme.dim}>{isSelected ? "\u203a" : " "}</span>
+                    <span fg={theme.accentSoft}>{` ${prefix} `}</span>
+                    <span fg={isSelected ? theme.selectedText : theme.text}>{padEnd(release.title, titleWidth)}</span>
+                    <span fg={isSelected ? theme.text : theme.muted}>{` ${padStart(size, 8)} `}</span>
+                    <span fg={(release.seeders ?? 0) > 0 ? theme.success : theme.dim}>{padEnd(swarm, 10)}</span>
+                  </text>
+                );
+              })
             )}
+            {error && data ? <text fg={theme.error}>{truncate(`! ${error}`, listWidth)}</text> : null}
           </box>
-        ) : null}
-      </box>
-
-      <box flexGrow={1} />
-      <text fg={theme.muted}>
-        {truncate("↑↓ move  enter release  e episode  n/p page  i image/text  r reload  esc back  q quit", contentWidth)}
-      </text>
+          {wide ? (
+            <box
+              flexDirection="column"
+              width={COVER_WIDTH + 2}
+              border={["left"]}
+              borderColor={theme.border}
+              paddingLeft={2}
+              overflow="hidden"
+            >
+              <text fg={theme.accentWarm}>{"Series"}</text>
+              {data.picurl ? (
+                showCover ? (
+                  <image
+                    source={coverUrl(data.picurl)}
+                    fit="cover"
+                    width={COVER_WIDTH}
+                    height={14}
+                    onError={() => setCoverFailed(true)}
+                  />
+                ) : (
+                  <text fg={theme.link}>
+                    <a href={coverUrl(data.picurl)}>{"Cover \u2197"}</a>
+                  </text>
+                )
+              ) : (
+                <text fg={theme.dim}>{"No cover"}</text>
+              )}
+              <text fg={theme.dim}>{data.year ? String(data.year) : ""}</text>
+              {data.episode_count ? <text fg={theme.dim}>{`${data.episode_count} episodes`}</text> : null}
+              {/* Feed detail has no synopsis; the site's description is not part of the public payload. */}
+              {current ? (
+                <box flexDirection="column" paddingTop={1}>
+                  <text fg={theme.dim}>{"Selected"}</text>
+                  <text fg={theme.muted} wrapMode="word" height={3}>{truncate(current.title, COVER_WIDTH)}</text>
+                  <text fg={theme.dim}>{`${formatBytes(current.size_bytes)} \u00b7 ${current.release_group ?? "unknown group"}`}</text>
+                </box>
+              ) : null}
+            </box>
+          ) : null}
+        </box>
+      ) : null}
+      <Footer hints={hints} status={status} width={width} />
     </box>
   );
 }

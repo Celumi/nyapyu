@@ -30,16 +30,20 @@ test("listRecent and search set paging and filter parameters", async () => {
       },
     ]),
   );
-  const recent = await client.listRecent(10, 20);
+  const recent = await client.listRecent(10, 20, { sort: "size_desc", hq: true });
   expect(recent[0].title).toBe("Episode 1");
   expect(recent[0].screenshots?.[0].url).toBe("https://img.test/1.png");
-  await client.search("needy girl & overdose", 5, 0);
+  await client.search("needy girl & overdose", 5, 0, { sort: "date_asc" });
   const searchUrl = new URL(calls[1]);
   expect(searchUrl.pathname).toBe("/json");
   expect(searchUrl.searchParams.get("q")).toBe("needy girl & overdose");
   expect(searchUrl.searchParams.get("limit")).toBe("5");
   expect(searchUrl.searchParams.get("hentai")).toBe("0");
-  expect(new URL(calls[0]).searchParams.get("offset")).toBe("20");
+  const recentUrl = new URL(calls[0]);
+  expect(recentUrl.searchParams.get("offset")).toBe("20");
+  expect(recentUrl.searchParams.get("hentai")).toBe("0");
+  expect(recentUrl.searchParams.get("sort")).toBe("size_desc");
+  expect(recentUrl.searchParams.get("hq")).toBe("1");
 });
 
 test("release and file use the show parameter and preserve detail fields", async () => {
@@ -65,6 +69,7 @@ test("release and file use the show parameter and preserve detail fields", async
   expect(file.screenshots?.[0].url).toBe("https://img.test/shot.png");
   expect(new URL(calls[0]).searchParams.get("id")).toBe("7");
   expect(new URL(calls[1]).searchParams.get("show")).toBe("file");
+  expect(new URL(calls[1]).searchParams.get("id")).toBe("9");
 });
 
 test("v1 series, episode and episode search unwrap the ok/data envelope", async () => {
@@ -92,6 +97,34 @@ test("HTTP and Feed errors surface as FeedError", async () => {
 
   const unexpected = clientWith(() => jsonResponse({})).client;
   await expect(unexpected.listRecent()).rejects.toThrow("Feed returned an unexpected release list");
+});
+
+test("v1 update lists keep paging metadata and query parameters", async () => {
+  const { client, calls } = clientWith((url) => {
+    if (url.includes("/series")) {
+      return jsonResponse({
+        ok: true,
+        meta: { total: 10209 },
+        data: [{ anidb_aid: 5, title: "Show", latest_release: "2026-11-28T12:00:00Z", torrent_count: 9 }],
+      });
+    }
+    return jsonResponse({
+      ok: true,
+      meta: { total: 74908 },
+      data: [{ anidb_aid: 5, anidb_eid: 6, episode_number: 2, series_title: "Show", latest_release: "2026-11-28T12:00:00Z", torrent_count: 3 }],
+    });
+  });
+  const series = await client.seriesUpdates(2, 4);
+  expect(series.total).toBe(10209);
+  expect(series.items[0].title).toBe("Show");
+  expect(new URL(calls[0]).pathname).toBe("/json/v1/series");
+  expect(new URL(calls[0]).searchParams.get("limit")).toBe("2");
+  expect(new URL(calls[0]).searchParams.get("offset")).toBe("4");
+  const episodes = await client.episodeUpdates(3, 6);
+  expect(episodes.total).toBe(74908);
+  expect(episodes.items[0].episode_number).toBe(2);
+  expect(new URL(calls[1]).pathname).toBe("/json/v1/episodes");
+  expect(new URL(calls[1]).searchParams.get("offset")).toBe("6");
 });
 
 test("coverUrl accepts relative and absolute series artwork", () => {

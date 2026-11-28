@@ -1,4 +1,14 @@
-import type { EpisodeDetail, FeedApi, FeedFile, FeedRelease, SeriesDetail } from "./types";
+import type {
+  EpisodeDetail,
+  EpisodeRow,
+  FeedApi,
+  FeedFile,
+  FeedRelease,
+  ListOptions,
+  SeriesDetail,
+  SeriesRow,
+  UpdatesPage,
+} from "./types";
 
 export const FEED_BASE_URL = "https://feed.animetosho.net";
 export const SITE_BASE_URL = "https://animetosho.net";
@@ -82,12 +92,21 @@ export class FeedClient implements FeedApi {
     return body as FeedRelease[];
   }
 
-  listRecent(limit = 30, offset = 0): Promise<FeedRelease[]> {
-    return this.list(new URLSearchParams({ limit: String(limit), offset: String(offset), hentai: "0" }));
+  private listParams(limit: number, offset: number, options: ListOptions): URLSearchParams {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset), hentai: "0" });
+    if (options.sort && options.sort !== "date_desc") params.set("sort", options.sort);
+    if (options.hq) params.set("hq", "1");
+    return params;
   }
 
-  search(query: string, limit = 30, offset = 0): Promise<FeedRelease[]> {
-    return this.list(new URLSearchParams({ q: query, limit: String(limit), offset: String(offset), hentai: "0" }));
+  listRecent(limit = 30, offset = 0, options: ListOptions = {}): Promise<FeedRelease[]> {
+    return this.list(this.listParams(limit, offset, options));
+  }
+
+  search(query: string, limit = 30, offset = 0, options: ListOptions = {}): Promise<FeedRelease[]> {
+    const params = this.listParams(limit, offset, options);
+    params.set("q", query);
+    return this.list(params);
   }
 
   async release(id: number): Promise<FeedRelease> {
@@ -118,5 +137,20 @@ export class FeedClient implements FeedApi {
       `/json/v1/episodes/${encodeURIComponent(String(eid))}?${new URLSearchParams({ limit: "50", offset: String(offset) })}`,
     );
     return { ...page.data, release_total: page.total };
+  }
+
+  private async updates<T>(path: string, limit: number, offset: number): Promise<UpdatesPage<T>> {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const page = await this.getV1Page<T[]>(`${path}?${params}`);
+    if (!Array.isArray(page.data)) throw new FeedError("Feed returned an unexpected update list");
+    return { items: page.data, total: page.total };
+  }
+
+  seriesUpdates(limit = 50, offset = 0): Promise<UpdatesPage<SeriesRow>> {
+    return this.updates<SeriesRow>("/json/v1/series", limit, offset);
+  }
+
+  episodeUpdates(limit = 50, offset = 0): Promise<UpdatesPage<EpisodeRow>> {
+    return this.updates<EpisodeRow>("/json/v1/episodes", limit, offset);
   }
 }

@@ -52,6 +52,10 @@ export interface FeedRelease {
   total_size?: number;
   seeders?: number;
   leechers?: number;
+  completed?: number;
+  torrent_downloaded_count?: number;
+  status?: string;
+  num_files?: number;
   anidb_aid?: number | null;
   anidb_eid?: number | null;
   info_hash?: string | null;
@@ -83,20 +87,41 @@ export interface SeriesRelease {
   series?: {
     anidb_aid?: number;
     anidb_eid?: number;
+    anidb_gid?: number;
     episode_number?: number;
+    episode_offset?: number;
+    title?: string | null;
   };
+}
+
+export interface SeriesRow {
+  anidb_aid: number;
+  title: string;
+  latest_release?: string | null;
+  torrent_count?: number;
+  year?: string | number | null;
 }
 
 export interface SeriesDetail {
   anidb_aid: number;
   title: string;
-  year?: number | null;
+  year?: string | number | null;
   airdate?: number | null;
   enddate?: number | null;
   episode_count?: number | null;
   picurl?: string | null;
+  description?: string | null;
   releases?: SeriesRelease[];
   release_total?: number;
+}
+
+export interface EpisodeRow {
+  anidb_aid: number;
+  anidb_eid: number;
+  episode_number: number;
+  series_title: string;
+  latest_release?: string | null;
+  torrent_count?: number;
 }
 
 export interface EpisodeDetail {
@@ -114,11 +139,25 @@ export interface EpisodeDetail {
   release_total?: number;
 }
 
+export type SortOrder = "date_desc" | "date_asc" | "size_desc" | "size_asc";
+
+export interface ListOptions {
+  sort?: SortOrder;
+  hq?: boolean;
+}
+
+export interface UpdatesPage<T> {
+  items: T[];
+  total?: number;
+}
+
 export interface FeedApi {
-  listRecent(limit?: number, offset?: number): Promise<FeedRelease[]>;
-  search(query: string, limit?: number, offset?: number): Promise<FeedRelease[]>;
+  listRecent(limit?: number, offset?: number, options?: ListOptions): Promise<FeedRelease[]>;
+  search(query: string, limit?: number, offset?: number, options?: ListOptions): Promise<FeedRelease[]>;
   release(id: number): Promise<FeedRelease>;
   file(id: number): Promise<FeedFile>;
   series(aid: number, offset?: number): Promise<SeriesDetail>;
   episode(eid: number, offset?: number): Promise<EpisodeDetail>;
+  seriesUpdates(limit?: number, offset?: number): Promise<UpdatesPage<SeriesRow>>;
+  episodeUpdates(limit?: number, offset?: number): Promise<UpdatesPage<EpisodeRow>>;
 }
