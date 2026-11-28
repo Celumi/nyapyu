@@ -99,6 +99,17 @@ test("HTTP and Feed errors surface as FeedError", async () => {
   await expect(unexpected.listRecent()).rejects.toThrow("Feed returned an unexpected release list");
 });
 
+test("malformed catalog rows become Feed errors before rendering", async () => {
+  const invalidList = clientWith(() => jsonResponse([{ id: 1, title: "Valid" }, null])).client;
+  await expect(invalidList.listRecent()).rejects.toBeInstanceOf(FeedError);
+  await expect(invalidList.search("show")).rejects.toThrow("unexpected release list");
+  const invalidDetail = clientWith(() => jsonResponse({ id: 1, title: "Batch", files: [null] })).client;
+  await expect(invalidDetail.release(1)).rejects.toThrow("unexpected release");
+  const invalidUpdates = clientWith(() => jsonResponse({ ok: true, data: [null] })).client;
+  await expect(invalidUpdates.seriesUpdates()).rejects.toThrow("unexpected update list");
+  await expect(invalidUpdates.episodeUpdates()).rejects.toThrow("unexpected update list");
+});
+
 test("v1 update lists keep paging metadata and query parameters", async () => {
   const { client, calls } = clientWith((url) => {
     if (url.includes("/series")) {
