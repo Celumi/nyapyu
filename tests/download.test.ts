@@ -51,6 +51,32 @@ test("filenames are safe and collision-free", async () => {
   expect(await readFile(saved, "utf8")).toBe("second");
 });
 
+test("concurrent saves with the same filename keep both downloads", async () => {
+  const dir = await tempDir();
+  let started = 0;
+  let releaseStreams!: () => void;
+  const bothStarted = new Promise<void>((resolve) => { releaseStreams = resolve; });
+  const base = serve((request) => {
+    const text = new URL(request.url).searchParams.get("payload") ?? "";
+    return new Response(new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode(text));
+        await bothStarted;
+        controller.close();
+      },
+    }));
+  });
+  const saved = await Promise.all(["first", "second"].map((payload) => saveDownload({
+    url: `${base}/same.torrent?payload=${payload}`,
+    directory: dir,
+    onProgress({ received }) {
+      if (received === 0 && ++started === 2) releaseStreams();
+    },
+  })));
+  expect(await Promise.all(saved.map((file) => readFile(file, "utf8")))).toEqual(["first", "second"]);
+  expect((await readdir(dir)).sort()).toEqual(["same (2).torrent", "same.torrent"]);
+});
+
 test("saves streamed bytes, reports progress and uses Content-Disposition", async () => {
   const dir = await tempDir();
   const body = "0123456789".repeat(500);

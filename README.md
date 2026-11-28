@@ -46,7 +46,7 @@ Writes are atomic. A missing file uses defaults; a damaged or partially invalid 
 
 `d` opens one menu from View, File or Screenshots. It lists Torrent, Magnet, NZB, named DDL mirrors, audio mirrors, subtitle attachments and the current original frame only when that URL exists. `Enter`/`s` downloads direct files through Nyapyu itself, `o` opens a source or magnet in the system handler, and `c` copies the URL. HTML mirror pages stay pages: open them in the browser rather than pretending they are direct files.
 
-Save streams to a `.part` file in the configured folder, reports bytes when the server sends a length, and renames atomically. Conflicts get a numeric suffix; cancellation and network/write errors remove the partial file. This app does not include a torrent engine or player.
+Save streams to a `.part` file in the configured folder and reports bytes when the server sends a length. Completed files are published without overwriting other downloads. Conflicts get a numeric suffix, and cancellation and download errors remove the partial file. This app does not include a torrent engine or player.
 
 ## Mouse
 

@@ -1,4 +1,5 @@
-import { access, mkdir, rename, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, link, mkdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 
@@ -97,28 +98,34 @@ function filenameFromUrl(url: URL): string | null {
   return last && last !== "/" ? last : null;
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function numbered(name: string, index: number): string {
   const extension = extname(name);
   const stem = extension ? name.slice(0, -extension.length) : name;
   return `${stem} (${index})${extension}`;
 }
 
-async function availablePath(directory: string, name: string): Promise<string> {
+async function publishDownload(partPath: string, directory: string, name: string): Promise<string> {
   const clean = safeFilename(name);
-  let candidate = join(directory, clean);
-  if (!(await exists(candidate))) return candidate;
-  for (let index = 2; index < 1000; index += 1) {
-    candidate = join(directory, numbered(clean, index));
-    if (!(await exists(candidate))) return candidate;
+  let useHardLink = true;
+  for (let index = 1; index < 1000; index += 1) {
+    const candidate = join(directory, index === 1 ? clean : numbered(clean, index));
+    try {
+      if (useHardLink) {
+        try {
+          await link(partPath, candidate);
+        } catch (cause) {
+          const code = (cause as NodeJS.ErrnoException).code;
+          if (code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOSYS" && code !== "EPERM") throw cause;
+          useHardLink = false;
+          await copyFile(partPath, candidate, constants.COPYFILE_EXCL);
+        }
+      } else {
+        await copyFile(partPath, candidate, constants.COPYFILE_EXCL);
+      }
+      return candidate;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+    }
   }
   throw new Error("Could not find a free download name.");
 }
@@ -141,12 +148,11 @@ export async function saveDownload(options: SaveDownloadOptions): Promise<string
   let total = Number.isFinite(length) && length > 0 ? length : null;
   const supplied =
     headerFilename(response.headers.get("content-disposition")) ?? options.filename ?? filenameFromUrl(url) ?? "download";
-  const finalPath = await availablePath(directory, supplied);
   const partPath = join(directory, `.nyapyu-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.part`);
   const writer = Bun.file(partPath).writer();
   let received = 0;
-  options.onProgress?.({ received, total });
   try {
+    options.onProgress?.({ received, total });
     if (response.body) {
       for await (const chunk of response.body) {
         if (options.signal?.aborted) throw new DOMException("Download canceled.", "AbortError");
@@ -158,15 +164,15 @@ export async function saveDownload(options: SaveDownloadOptions): Promise<string
     }
     await writer.end();
     if (options.signal?.aborted) throw new DOMException("Download canceled.", "AbortError");
-    await rename(partPath, finalPath);
-    return finalPath;
+    return await publishDownload(partPath, directory, supplied);
   } catch (cause) {
     try {
       await writer.end();
     } catch {
       // The sink may already be closed by a failed write.
     }
-    await unlink(partPath).catch(() => undefined);
     throw cause;
+  } finally {
+    await unlink(partPath).catch(() => undefined);
   }
 }
